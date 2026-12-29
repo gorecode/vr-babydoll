@@ -3,7 +3,7 @@
 - **Дата:** 29 декабря 2026
 - **Репозиторий:** [gorecode/vr-babydoll](https://github.com/gorecode/vr-babydoll) (публичный)
 - **Живая демка:** [gorecode.github.io/vr-babydoll](https://gorecode.github.io/vr-babydoll/)
-- **Текущая итерация:** 5 (независимое QA итерации 4, фоторежим и touch-подсказки) — см. [`docs/ITERATIONS.md`](ITERATIONS.md)
+- **Текущая итерация:** завершены 6 итераций Ralph loop; итоги и следующие кандидаты — в [`docs/ITERATIONS.md`](ITERATIONS.md)
 - **Лицензия:** MIT
 
 ## 1. Что сдано
@@ -15,7 +15,9 @@
 | Подвал | GLB 3,74 МиБ (−52%), 53 530 треугольников, 13 мешей, 35 материалов, 42 текстуры (декодированная память ≈34,1 МиБ, −73%), контрактные узлы и `Papers` сохранены | `public/models/basement.glb`, `tools/blender/build_basement.py`, `docs/ENV_ASSET.md`, `docs/ITER4_BASEMENT_OPT.md` |
 | Звук | Процедурный Web Audio движок (~1600 строк): эмбиент, 14 SFX, колыбельная, сердцебиение | `src/audio/AudioEngine.ts`, `docs/AUDIO.md` |
 | UI | Титульный экран в стиле советского киноплаката, HUD, записки, помощь, пауза, финалы, мобильная вёрстка | `index.html`, `src/style.css`, `src/ui/Hud.ts` |
-| Тесты | 22 unit-теста + 32 E2E-сценария Playwright: 18 базовых, 8 touch (CDP touch-эмуляция), 6 XR mock (реальный Three.js WebXRManager через фейковый XRSession) | `src/**/*.test.ts`, `tests/` |
+| Тесты | **23 unit-теста + 38 E2E-сценариев** Playwright: базовые, 7 ui-polish, 8 touch (CDP touch-эмуляция), 6 XR mock (реальный Three.js WebXRManager через фейковый XRSession), 4 фоторежим/touch-подсказки, 4 QA-регрессии | `src/**/*.test.ts`, `tests/` |
+| Фоторежим | `P`/кнопка: скрывает HUD/руки/указатель, оставляет камеру и ходьбу, блокирует взаимодействия, `Esc` выходит; touch-подсказки целей без ЛКМ/ПКМ | `docs/PHOTO_MODE.md`, `tests/photo-touch-hints.spec.ts` |
+| Звуковая иммерсия | `footstep` SFX, панорамирование реакций Пупса/записок/колыбели, шаги каждые 0.6 м в desktop/touch/XR | `docs/ITER6_AUDIO.md`, `docs/AUDIO.md` |
 | Мобильный ввод | Джойстик, обзор пальцем, кнопка «Рука: гладить / хватать», touch-справка, адаптивная вёрстка 390×844 и 844×390 | `docs/TOUCH.md`, `tests/touch.spec.ts` |
 | XR-стенд | Mock WebXR: вход/выход, рендер XR-кадров, луч контроллера, hand-tracking, локомоция, выход при захвате | `docs/XR_TESTING.md`, `tests/xr-mock.spec.ts`, `tests/xr-helpers.ts` |
 | CI/CD | GitHub Actions: typecheck, unit, build, strict asset check, E2E; автодеплой GitHub Pages | `.github/workflows/ci.yml`, `pages.yml` |
@@ -43,6 +45,11 @@
 | [#17](https://github.com/gorecode/vr-babydoll/pull/17) | агент «Оптимизация подвала · итерация 4» | `basement.glb` 7,73→3,74 МиБ, узлы 39→13, примитивы 83→50, VRAM текстур −73%, `Static_Props` | смержен |
 | [#18](https://github.com/gorecode/vr-babydoll/pull/18) | агент «Touch · итерация 4» | Сенсорное управление: джойстик, обзор, режимы «гладить/хватать», 8 e2e, `docs/TOUCH.md` | смержен |
 | [#19](https://github.com/gorecode/vr-babydoll/pull/19) | агент «XR-стенд · итерация 4» | Mock WebXR-стенд с реальным Three.js WebXRManager, 6 e2e, `docs/XR_TESTING.md`; подтверждённых XR-дефектов нет | смержен |
+| [#21](https://github.com/gorecode/vr-babydoll/pull/21) | агент «Фоторежим · итерация 5» | Фоторежим `P`/кнопка, touch-подсказки целей без ЛКМ/ПКМ, 4 e2e, `docs/PHOTO_MODE.md` | смержен |
+| [#22](https://github.com/gorecode/vr-babydoll/pull/22) | QA-агент итерации 5 | Независимое QA итерации 4 (`docs/QA_ITER4.md`, `docs/assets/qa4/`): 32/32 e2e; найден major QA4-1 (`pointercancel`) + minor QA4-3/4 | смержен |
+| [#23](https://github.com/gorecode/vr-babydoll/pull/23) | ведущий агент | Фиксы QA4: бережная обработка `pointercancel`, stats-оверлей вне джойстика, доки, 2 e2e; укрепление ожиданий e2e (мин. 45 с) | смержен |
+| [#24](https://github.com/gorecode/vr-babydoll/pull/24) | агент «Звук · итерация 6» | `footstep` SFX, панорамирование реакций/записок/колыбели, шаги в desktop/touch/XR, 23 unit-теста, `docs/ITER6_AUDIO.md` | смержен |
+| [#25](https://github.com/gorecode/vr-babydoll/pull/25) | QA-агент итерации 6 | Повторное QA (`docs/QA_ITER5.md`, `docs/assets/qa5/`): функциональных дефектов и регрессий нет; QA4-1/2/3 подтверждены; QA5-1 — только документация | смержен |
 
 ## 3. Независимое QA-ревью и исправления
 
@@ -59,6 +66,8 @@ QA-агент (DeepSeek V4.1 Flash) провёл независимое тест
 | D7 — `?quality=low` не применялся к подвалу | minor | `applyQuality()` вызывается после загрузки GLB |
 | D8 — торс перекрывал голову при выборе | minor | скоринг выбора по перпендикулярному отклонению луча от центра сферы |
 
+По итогам независимого QA итерации 4 (`docs/QA_ITER4.md`) исправлен major QA4-1: `pointercancel` во время touch-переноски теперь бережно опускает Пупса без штрафа; stats-оверлей в touch-режиме не перекрывает джойстик. Повторное QA (`docs/QA_ITER5.md`) подтвердило отсутствие функциональных дефектов и регрессий после фоторежима и фиксов QA4.
+
 По итогам независимого QA итерации 3 (`docs/QA_ITER3.md`) подтверждены исправления D1–D8, тёплый и горький финалы, и исправлены 4 minor-дефекта (QA3-1…4): стек модалок `inert`/`aria-hidden`, скрытие онбординга на узких экранах, отсутствие его мелькания после финала, синхронизация документации. Статическое замечание QA3-5 (аллокации в кадре) закрыто в PR #15 вместе с оптимизацией производительности.
 
 Дополнительно исправлены статические замечания QA: сон сбрасывает согнутые конечности и наклон головы; повторное укладывание в колыбель не фармит доверие; пыль не улетает за пределы комнаты; XR-ветка корректно завершает захват при выходе и не даёт второму контроллеру перехватить чужой захват; размер canvas восстанавливается после XR; `wheel`/клавиатура/пауза не приводят к случайным падениям.
@@ -66,8 +75,8 @@ QA-агент (DeepSeek V4.1 Flash) провёл независимое тест
 ## 4. Проверки
 
 - `npm run typecheck` — без ошибок.
-- `npm test` — 22 unit-теста (логика прогресса и финалов, two-bone IK, аудио-движок без AudioContext).
-- `npm run test:e2e` — 32 сценария Playwright (CI: system Chrome, программный WebGL, `?quality=low`): титул/справка/мобильная вёрстка, онбординг и доступность, полный нежный проход до тёплого финала, три записки, сгибание конечностей и головы, пауза/звук/рестарт, регрессии D1–D3. CI-job e2e проходит на GitHub Actions.
+- `npm test` — 23 unit-теста (логика прогресса и финалов, two-bone IK, аудио-движок без AudioContext).
+- `npm run test:e2e` — 38 сценариев Playwright (CI: system Chrome, программный WebGL, `?quality=low`): титул/справка/мобильная вёрстка, онбординг и доступность, полный нежный проход до тёплого финала, три записки, сгибание конечностей и головы, пауза/звук/рестарт, регрессии D1–D3. CI-job e2e проходит на GitHub Actions.
 - `npm run check:assets --strict` — `pups.glb` (9,10 МБ, 108 898 треугольников, 6 клипов) и `basement.glb` (3,74 МиБ, 53 530 треугольников, 13 мешей) проходят проверку.
 - Живой деплой проверен в headless Chrome: `https://gorecode.github.io/vr-babydoll/` — титул, старт, реальные GLB, ошибок консоли нет.
 
