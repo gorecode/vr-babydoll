@@ -211,6 +211,18 @@ export class Game {
   private readonly dragPlane = new Plane();
   private lastTrust = 40;
 
+  // touch controls
+  private readonly touchMode: boolean;
+  private handMode: 'stroke' | 'grab' = 'stroke';
+  private readonly touchMove = { forward: 0, strafe: 0 };
+  private touchPointerId: number | null = null;
+  private touchKind: 'look' | 'stroke' | 'grab' | null = null;
+  private touchHoverActive = false;
+  private hoverFromMouse = false;
+  private joystickPointerId: number | null = null;
+  private joystickEl: HTMLElement | null = null;
+  private joystickKnob: HTMLElement | null = null;
+
   // camera shake
   private shakeTime = 0;
   private shakeDuration = 0;
@@ -300,6 +312,10 @@ export class Game {
 
   constructor(container: HTMLElement) {
     const canvasHost = container;
+    const params = new URLSearchParams(window.location.search);
+    this.touchMode =
+      params.get('touch') === '1' || (window.matchMedia?.('(pointer: coarse)').matches ?? false);
+    document.body.classList.toggle('touch-mode', this.touchMode);
     this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false });
     this.renderer.setClearColor(0x070806, 1);
     this.renderer.outputColorSpace = SRGBColorSpace;
@@ -371,7 +387,9 @@ export class Game {
       onQualityToggle: () => this.toggleQuality(),
       onNoteClose: () => this.closeNote(),
       onEndingStay: () => this.stayAfterEnding(),
+      onHandModeToggle: () => this.toggleHandMode(),
     });
+    this.hud.setHandMode(this.handMode);
 
     this.bindInput();
     this.setupXR();
@@ -426,6 +444,7 @@ export class Game {
     window.addEventListener('blur', () => this.onBlur());
     window.addEventListener('pointermove', (e) => this.onPointerMove(e));
     window.addEventListener('pointerup', (e) => this.onPointerUp(e));
+    window.addEventListener('pointercancel', (e) => this.onPointerUp(e));
     canvas.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerleave', () => {
@@ -443,6 +462,17 @@ export class Game {
       }
       this.adaptiveFresh = true;
     });
+    const joystick = document.getElementById('touch-joystick');
+    const knob = document.getElementById('touch-joystick-knob');
+    this.joystickEl = joystick;
+    this.joystickKnob = knob;
+    if (joystick && knob) {
+      joystick.addEventListener('pointerdown', (e) => this.onJoystickDown(e));
+      joystick.addEventListener('pointermove', (e) => this.onJoystickMove(e));
+      joystick.addEventListener('pointerup', (e) => this.onJoystickEnd(e));
+      joystick.addEventListener('pointercancel', (e) => this.onJoystickEnd(e));
+      joystick.addEventListener('lostpointercapture', (e) => this.onJoystickEnd(e));
+    }
   }
 
   // ─────────────────────────── quality / sound ───────────────────────────
@@ -672,6 +702,9 @@ export class Game {
     this.bobTime = 0;
     this.keys.clear();
     this.looking = false;
+    this.resetTouchInput();
+    this.handMode = 'stroke';
+    this.hud.setHandMode('stroke');
     this.activeHand = 'R';
     this.stopMusic();
     this.hud.hideEnding();
@@ -715,6 +748,7 @@ export class Game {
     if (this.grab) this.cancelGrabSafely();
     this.keys.clear();
     this.looking = false;
+    this.resetTouchInput();
     this.hud.openPause();
   }
 
@@ -728,10 +762,13 @@ export class Game {
     if (this.phase !== 'playing') return;
     this.hud.enterGame(this.canVR, false);
     this.keys.clear();
+    this.resetTouchInput();
     this.grab = null;
     this.hoverAnchor = null;
     this.hoverNote = null;
     this.activeHand = 'R';
+    this.handMode = 'stroke';
+    this.hud.setHandMode('stroke');
   }
 
   private closeNote(): void {
@@ -895,11 +932,26 @@ export class Game {
   private onBlur(): void {
     this.keys.clear();
     this.looking = false;
+    this.resetTouchInput();
     // Losing focus mid-carry must not count as a drop: lower Pups gently instead.
     if (this.grab) this.cancelGrabSafely();
   }
 
+  private updatePointerFromClient(clientX: number, clientY: number): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerClient.set(clientX, clientY);
+    this.pointerNdc.set(
+      ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+      -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+    );
+    this.pointerInside = clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+  }
+
   private onPointerMove(e: PointerEvent): void {
+    if (e.pointerType !== 'mouse') {
+      this.onTouchMove(e);
+      return;
+    }
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointerClient.set(e.clientX, e.clientY);
     this.pointerNdc.set(
@@ -907,6 +959,7 @@ export class Game {
       -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
     );
     this.pointerInside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
+    this.hoverFromMouse = this.pointerInside;
     if (this.looking) {
       const dx = e.clientX - this.lastLookX;
       const dy = e.clientY - this.lastLookY;
@@ -919,6 +972,10 @@ export class Game {
   }
 
   private onPointerDown(e: PointerEvent): void {
+    if (e.pointerType !== 'mouse') {
+      this.onTouchDown(e);
+      return;
+    }
     if (this.phase !== 'playing' || this.xrActive || this.hud.isModalOpen || this.hud.isPaused) return;
     if (this.progress.asleep) return;
     if (e.button === 2) {
@@ -953,12 +1010,207 @@ export class Game {
   }
 
   private onPointerUp(e: PointerEvent): void {
+    if (e.pointerType !== 'mouse') {
+      this.onTouchUp(e);
+      return;
+    }
     if (e.button === 2) {
       this.looking = false;
       return;
     }
     if (e.button === 0 && this.grab) {
       this.endActiveGrab();
+    }
+  }
+
+  // ─────────────────────────── touch controls ───────────────────────────
+
+  private onTouchDown(e: PointerEvent): void {
+    if (this.phase !== 'playing' || this.xrActive || this.hud.isModalOpen || this.hud.isPaused) return;
+    if (this.progress.asleep) return;
+    if (this.touchPointerId !== null) return;
+    e.preventDefault();
+    this.hoverFromMouse = false;
+    this.updatePointerFromClient(e.clientX, e.clientY);
+    void this.unlockAudio();
+    try {
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+    } catch {
+      // pointer capture is optional
+    }
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const noteHit = this.basement.pickNote(this.raycaster);
+    if (noteHit && this.cameraWorldPos(this._v2).distanceTo(noteHit.mesh.position) <= 3.4) {
+      this.readNote(noteHit.id);
+      return;
+    }
+    if (this.handMode === 'grab') {
+      const grabPick = this.pups.pick(this.raycaster.ray, true);
+      if (grabPick) {
+        const dist = this.cameraWorldPos(this._v2).distanceTo(grabPick.point);
+        if (dist > 3.2) {
+          this.hud.toast('Подойди ближе к Пупсу', 'info', 1600);
+          return;
+        }
+        this.touchPointerId = e.pointerId;
+        this.touchKind = 'grab';
+        this.touchHoverActive = false;
+        this.hasPrevGesturePoint = false;
+        this.startGrab(grabPick.anchor, grabPick.point);
+        return;
+      }
+    } else {
+      const pick = this.pups.pick(this.raycaster.ray, false);
+      const babyDist = this.cameraWorldPos(this._v2).distanceTo(this.pups.root.position);
+      const inReach = babyDist < 2.55 || this.pups.isCarried;
+      if (pick && inReach) {
+        this.touchPointerId = e.pointerId;
+        this.touchKind = 'stroke';
+        this.touchHoverActive = true;
+        this.hasPrevGesturePoint = false;
+        this.gestureSpeed = 0;
+        return;
+      }
+    }
+    // Empty scene space: the finger drags the camera.
+    this.touchPointerId = e.pointerId;
+    this.touchKind = 'look';
+    this.touchHoverActive = false;
+    this.looking = true;
+    this.lastLookX = e.clientX;
+    this.lastLookY = e.clientY;
+  }
+
+  private onTouchMove(e: PointerEvent): void {
+    if (e.pointerId !== this.touchPointerId) return;
+    e.preventDefault();
+    this.updatePointerFromClient(e.clientX, e.clientY);
+    if (this.touchKind === 'look') {
+      const dx = e.clientX - this.lastLookX;
+      const dy = e.clientY - this.lastLookY;
+      this.lastLookX = e.clientX;
+      this.lastLookY = e.clientY;
+      const sens = 0.0042;
+      this.yaw -= dx * sens;
+      this.pitch = MathUtils.clamp(this.pitch - dy * sens * 0.9, -1.15, 0.62);
+    }
+  }
+
+  private onTouchUp(e: PointerEvent): void {
+    if (e.pointerId !== this.touchPointerId) return;
+    const kind = this.touchKind;
+    this.touchPointerId = null;
+    this.touchKind = null;
+    try {
+      this.renderer.domElement.releasePointerCapture(e.pointerId);
+    } catch {
+      // already released
+    }
+    if (kind === 'look') {
+      this.looking = false;
+    } else if (kind === 'grab') {
+      if (this.grab) this.endActiveGrab();
+    } else if (kind === 'stroke') {
+      this.touchHoverActive = false;
+      this.hasPrevGesturePoint = false;
+      this.gestureSpeed = 0;
+      this.hud.setPointerVisible(false);
+      this.hud.setHoverLabel(null);
+    }
+  }
+
+  private onJoystickDown(e: PointerEvent): void {
+    if (!this.touchMode) return;
+    if (this.phase !== 'playing' || this.hud.isModalOpen || this.hud.isPaused || this.progress.asleep) return;
+    if (this.joystickPointerId !== null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    this.joystickPointerId = e.pointerId;
+    try {
+      this.joystickEl?.setPointerCapture(e.pointerId);
+    } catch {
+      // pointer capture is optional
+    }
+    this.joystickEl?.classList.add('is-active');
+    void this.unlockAudio();
+    this.updateJoystick(e);
+  }
+
+  private onJoystickMove(e: PointerEvent): void {
+    if (e.pointerId !== this.joystickPointerId) return;
+    e.preventDefault();
+    this.updateJoystick(e);
+  }
+
+  private onJoystickEnd(e: PointerEvent): void {
+    if (e.pointerId !== this.joystickPointerId) return;
+    this.resetJoystick();
+  }
+
+  private updateJoystick(e: PointerEvent): void {
+    const el = this.joystickEl;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width * 0.32;
+    let dx = e.clientX - cx;
+    let dy = e.clientY - cy;
+    const len = Math.hypot(dx, dy);
+    if (len > maxR) {
+      dx = (dx / len) * maxR;
+      dy = (dy / len) * maxR;
+    }
+    if (this.joystickKnob) {
+      this.joystickKnob.style.transform = `translate(calc(-50% + ${dx.toFixed(1)}px), calc(-50% + ${dy.toFixed(1)}px))`;
+    }
+    const nx = dx / maxR;
+    const ny = dy / maxR;
+    const mag = Math.hypot(nx, ny);
+    if (mag < 0.06) {
+      this.touchMove.strafe = 0;
+      this.touchMove.forward = 0;
+    } else {
+      const scale = mag > 1 ? 1 / mag : 1;
+      this.touchMove.strafe = nx * scale;
+      this.touchMove.forward = -ny * scale;
+    }
+  }
+
+  private resetJoystick(): void {
+    this.joystickPointerId = null;
+    this.touchMove.forward = 0;
+    this.touchMove.strafe = 0;
+    this.joystickEl?.classList.remove('is-active');
+    if (this.joystickKnob) this.joystickKnob.style.transform = 'translate(-50%, -50%)';
+  }
+
+  private resetTouchInput(): void {
+    this.touchPointerId = null;
+    this.touchKind = null;
+    this.touchHoverActive = false;
+    this.looking = false;
+    this.resetJoystick();
+  }
+
+  private toggleHandMode(): void {
+    if (!this.touchMode) return;
+    if (this.grab) {
+      this.hud.toast('Сначала отпусти Пупса', 'info', 1600);
+      return;
+    }
+    this.setHandMode(this.handMode === 'stroke' ? 'grab' : 'stroke', true);
+  }
+
+  private setHandMode(mode: 'stroke' | 'grab', announce = false): void {
+    this.handMode = mode;
+    this.hud.setHandMode(mode);
+    if (announce) {
+      this.hud.toast(
+        mode === 'grab' ? 'Рука: хватать — тяни Пупса пальцем' : 'Рука: гладить — веди пальцем по Пупсу',
+        'info',
+        1600,
+      );
     }
   }
 
@@ -1164,8 +1416,10 @@ export class Game {
   // ─────────────────────────── desktop interaction ───────────────────────────
 
   private updatePlayer(dt: number): void {
-    const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const keyForward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
+    const keyStrafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const forward = keyForward + this.touchMove.forward;
+    const strafe = keyStrafe + this.touchMove.strafe;
     const turn = (this.keys.has('ArrowLeft') ? 1 : 0) - (this.keys.has('ArrowRight') ? 1 : 0);
     const tilt = (this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('ArrowDown') ? 1 : 0);
     if (turn !== 0) this.yaw += turn * dt * 1.9;
@@ -1173,18 +1427,17 @@ export class Game {
 
     let moveX = 0;
     let moveZ = 0;
-    if (forward !== 0 || strafe !== 0) {
+    const inputLen = Math.hypot(forward, strafe);
+    if (inputLen > 0.06) {
       const sin = Math.sin(this.yaw);
       const cos = Math.cos(this.yaw);
       const fx = -sin;
       const fz = -cos;
       const rx = cos;
       const rz = -sin;
-      moveX = fx * forward + rx * strafe;
-      moveZ = fz * forward + rz * strafe;
-      const len = Math.hypot(moveX, moveZ) || 1;
-      moveX /= len;
-      moveZ /= len;
+      const mag = Math.min(1, inputLen);
+      moveX = ((fx * forward + rx * strafe) / inputLen) * mag;
+      moveZ = ((fz * forward + rz * strafe) / inputLen) * mag;
     }
     const speed = 1.9;
     const nx = this.playerPos.x + moveX * speed * dt;
@@ -1193,7 +1446,7 @@ export class Game {
     this.playerPos.x = resolved.x;
     this.playerPos.z = resolved.z;
 
-    const moving = forward !== 0 || strafe !== 0;
+    const moving = inputLen > 0.06;
     this.bobAmp = approach(this.bobAmp, moving ? 1 : 0, 7, dt);
     if (moving) this.bobTime += dt * 7.2;
     const bob = Math.sin(this.bobTime) * 0.014 * this.bobAmp;
@@ -1274,15 +1527,20 @@ export class Game {
       return;
     }
 
-    // Hover detection
-    const noteHit = this.basement.pickNote(this.raycaster);
-    const anchorPick = this.pups.pick(ray, false);
-    const grabPick = this.pups.pick(ray, true);
+    // Hover detection. In touch mode hover only exists while a finger is down
+    // (or a mouse is hovering on a hybrid device), never as a sticky last-touch point.
+    const allowHover = !this.touchMode || this.touchHoverActive || (this.hoverFromMouse && this.pointerInside);
+    const noteHit = allowHover ? this.basement.pickNote(this.raycaster) : null;
+    const anchorPick = allowHover ? this.pups.pick(ray, false) : null;
+    const grabPick = allowHover ? this.pups.pick(ray, true) : null;
     const babyDist = this.cameraWorldPos(this._v2).distanceTo(this.pups.root.position);
     const inReach = babyDist < 2.55 || this.pups.isCarried;
     const asleep = this.progress.asleep;
-    const hoverPick = !asleep && anchorPick && inReach ? anchorPick : null;
-    const hoverNote = !asleep && noteHit && this.cameraWorldPos(this._v2).distanceTo(noteHit.mesh.position) < 3.6 ? noteHit : null;
+    const hoverPick = allowHover && !asleep && anchorPick && inReach ? anchorPick : null;
+    const hoverNote =
+      allowHover && !asleep && noteHit && this.cameraWorldPos(this._v2).distanceTo(noteHit.mesh.position) < 3.6
+        ? noteHit
+        : null;
 
     this.hoverAnchor = hoverPick?.anchor ?? null;
     this.hoverPickDistance = hoverPick?.distance ?? 0;
@@ -1342,13 +1600,26 @@ export class Game {
 
     // Hover ring/label/prompt
     const onInteractive = !!(hoverPick || hoverNote);
-    this.hud.setPointer(this.pointerClient.x, this.pointerClient.y, onInteractive || this.pointerNdc.lengthSq() > 0, false);
+    if (allowHover) {
+      this.hud.setPointer(this.pointerClient.x, this.pointerClient.y, onInteractive || this.pointerNdc.lengthSq() > 0, false);
+    } else {
+      this.hud.setPointerVisible(false);
+    }
     if (hoverNote) {
       const idx = Math.max(0, NOTES.findIndex((n) => n.id === hoverNote.id));
-      this.hud.setHoverLabel(`Записка ${['I', 'II', 'III'][idx] ?? ''} · [E]`, this.pointerClient.x, this.pointerClient.y);
+      const noteSuffix = this.touchMode ? ' · коснись' : ' · [E]';
+      this.hud.setHoverLabel(`Записка ${['I', 'II', 'III'][idx] ?? ''}${noteSuffix}`, this.pointerClient.x, this.pointerClient.y);
     } else if (hoverPick) {
       const a = hoverPick.anchor;
-      const label = a.kind === 'torso' ? 'Пупс · взять' : a.kind === 'head' ? 'Голова · наклонить' : a.label + ' · потянуть';
+      let label: string;
+      if (this.touchMode) {
+        const grab = this.handMode === 'grab';
+        if (a.kind === 'torso') label = grab ? 'Пупс · потянуть' : 'Пупс · гладить';
+        else if (a.kind === 'head') label = grab ? 'Голова · наклонить' : 'Голова · гладить';
+        else label = grab ? `${a.label} · потянуть` : `${a.label} · гладить`;
+      } else {
+        label = a.kind === 'torso' ? 'Пупс · взять' : a.kind === 'head' ? 'Голова · наклонить' : a.label + ' · потянуть';
+      }
       this.hud.setHoverLabel(label, this.pointerClient.x, this.pointerClient.y);
     } else {
       this.hud.setHoverLabel(null);
@@ -1370,17 +1641,25 @@ export class Game {
     if (note) {
       const d = this.cameraWorldPos(this._v2).distanceTo(note.mesh.position);
       if (d < 3.4) {
-        this.hud.setPrompt('[E] — прочитать записку', 'active');
+        this.hud.setPrompt(this.touchMode ? 'Коснись записки, чтобы прочитать' : '[E] — прочитать записку', 'active');
         return;
       }
     }
     if (this.pups.isInCradle && !hover) {
-      this.hud.setPrompt('Води рукой по голове или животику Пупса, чтобы убаюкать', 'idle');
+      this.hud.setPrompt(
+        this.touchMode
+          ? 'Води пальцем по голове или животику Пупса, чтобы убаюкать'
+          : 'Води рукой по голове или животику Пупса, чтобы убаюкать',
+        'idle',
+      );
       return;
     }
     const near = this.nearestNote();
     if (!hover && near) {
-      this.hud.setPrompt('[E] — прочитать записку рядом', 'active');
+      this.hud.setPrompt(
+        this.touchMode ? 'Коснись записки рядом, чтобы прочитать' : '[E] — прочитать записку рядом',
+        'active',
+      );
       return;
     }
     if (hover) {
@@ -1389,22 +1668,77 @@ export class Game {
         return;
       }
       if (this.pups.isInCradle) {
-        this.hud.setPrompt('Гладь Пупса по голове или животику, чтобы убаюкать. [ЛКМ] — взять из колыбели', 'active');
+        this.hud.setPrompt(
+          this.touchMode
+            ? this.handMode === 'grab'
+              ? 'Веди пальцем, чтобы взять Пупса из колыбели · «Рука: гладить» — убаюкать'
+              : 'Гладь Пупса по голове или животику пальцем, чтобы убаюкать · «Рука: хватать» — взять'
+            : 'Гладь Пупса по голове или животику, чтобы убаюкать. [ЛКМ] — взять из колыбели',
+          'active',
+        );
         return;
       }
       if (hover.kind === 'torso') {
-        this.hud.setPrompt('[ЛКМ] — взять на руки · веди рукой по животу, чтобы пощекотать', 'active');
+        this.hud.setPrompt(
+          this.touchMode
+            ? this.handMode === 'grab'
+              ? 'Веди пальцем вверх, чтобы поднять Пупса, и плавно покачай'
+              : 'Води пальцем по животу, чтобы пощекотать · «Рука: хватать» — взять на руки'
+            : '[ЛКМ] — взять на руки · веди рукой по животу, чтобы пощекотать',
+          'active',
+        );
       } else if (hover.kind === 'head') {
-        this.hud.setPrompt('[ЛКМ] — наклонить голову · гладь, чтобы пощекотать', 'active');
+        this.hud.setPrompt(
+          this.touchMode
+            ? this.handMode === 'grab'
+              ? 'Веди пальцем, чтобы наклонить голову'
+              : 'Гладь голову пальцем, чтобы пощекотать'
+            : '[ЛКМ] — наклонить голову · гладь, чтобы пощекотать',
+          'active',
+        );
       } else if (hover.kind === 'limb') {
-        this.hud.setPrompt(`[ЛКМ] — потянуть и согнуть: ${hover.label}${hover.tickleZone === 'feet' ? ' · гладь, чтобы пощекотать' : ''}`, 'active');
+        this.hud.setPrompt(
+          this.touchMode
+            ? this.handMode === 'grab'
+              ? `Потяни пальцем, чтобы согнуть: ${hover.label}`
+              : `Води пальцем по ${hover.label}, чтобы пощекотать`
+            : `[ЛКМ] — потянуть и согнуть: ${hover.label}${hover.tickleZone === 'feet' ? ' · гладь, чтобы пощекотать' : ''}`,
+          'active',
+        );
       } else {
-        this.hud.setPrompt('Води рукой по щёчке, чтобы пощекотать', 'active');
+        this.hud.setPrompt(
+          this.touchMode ? 'Води пальцем по щёчке, чтобы пощекотать' : 'Води рукой по щёчке, чтобы пощекотать',
+          'active',
+        );
       }
       return;
     }
     if (this.progress.inCradle) {
-      this.hud.setPrompt('Води рукой по голове или животику Пупса, чтобы убаюкать', 'idle');
+      this.hud.setPrompt(
+        this.touchMode
+          ? 'Води пальцем по голове или животику Пупса, чтобы убаюкать'
+          : 'Води рукой по голове или животику Пупса, чтобы убаюкать',
+        'idle',
+      );
+      return;
+    }
+    if (this.touchMode) {
+      switch (snap.objective.id) {
+        case 'touch':
+          this.hud.setPrompt('Подойди к столу и коснись Пупса пальцем', 'idle');
+          break;
+        case 'tickle':
+          this.hud.setPrompt('Води пальцем по животу или пяточкам Пупса', 'idle');
+          break;
+        case 'hold':
+          this.hud.setPrompt('Переключи «Рука: хватать», схвати торс и плавно покачай', 'idle');
+          break;
+        case 'cradle':
+          this.hud.setPrompt('Отнеси Пупса к колыбели у дальней стены и отпусти палец', 'idle');
+          break;
+        default:
+          this.hud.setPrompt('Води пальцем по голове или животику Пупса в колыбели', 'idle');
+      }
       return;
     }
     switch (snap.objective.id) {
@@ -1449,16 +1783,34 @@ export class Game {
       }
       const root = this.pups.root.position;
       if (overCradle(root.x, root.z, 0.05)) {
-        this.hud.setPrompt('Отпусти [ЛКМ] — уложить Пупса в колыбель', 'active');
+        this.hud.setPrompt(
+          this.touchMode ? 'Отпусти палец — уложить Пупса в колыбель' : 'Отпусти [ЛКМ] — уложить Пупса в колыбель',
+          'active',
+        );
       } else if (this.progress.inCradle) {
         this.hud.setPrompt('Плавно покачивай Пупса из стороны в сторону', 'active');
       } else {
-        this.hud.setPrompt('Покачивай Пупса из стороны в сторону · неси к колыбели у дальней стены', 'active');
+        this.hud.setPrompt(
+          this.touchMode
+            ? 'Покачивай Пупса пальцем из стороны в сторону · неси к колыбели у дальней стены'
+            : 'Покачивай Пупса из стороны в сторону · неси к колыбели у дальней стены',
+          'active',
+        );
       }
     } else if (g.mode === 'head') {
-      this.hud.setPrompt('Веди мышью, чтобы наклонить голову · отпусти, чтобы зафиксировать позу', 'active');
+      this.hud.setPrompt(
+        this.touchMode
+          ? 'Веди пальцем, чтобы наклонить голову · отпусти, чтобы зафиксировать позу'
+          : 'Веди мышью, чтобы наклонить голову · отпусти, чтобы зафиксировать позу',
+        'active',
+      );
     } else {
-      this.hud.setPrompt('Тяни, чтобы согнуть ручку или ножку · отпусти, чтобы зафиксировать позу', 'active');
+      this.hud.setPrompt(
+        this.touchMode
+          ? 'Тяни пальцем, чтобы согнуть ручку или ножку · отпусти, чтобы зафиксировать позу'
+          : 'Тяни, чтобы согнуть ручку или ножку · отпусти, чтобы зафиксировать позу',
+        'active',
+      );
     }
   }
 
@@ -2267,6 +2619,11 @@ export class Game {
         hud: this.hud.getStateForTests(),
         endingShown: this.endingShown,
         xrActive: this.xrActive,
+        touch: {
+          mode: this.touchMode,
+          handMode: this.handMode,
+          move: { forward: this.touchMove.forward, strafe: this.touchMove.strafe },
+        },
         perf: this.getPerf(),
       }),
       getPerf: () => this.getPerf(),

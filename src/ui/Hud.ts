@@ -16,6 +16,7 @@ export interface HudCallbacks {
   onQualityToggle(): void;
   onNoteClose(): void;
   onEndingStay(): void;
+  onHandModeToggle(): void;
 }
 
 export interface EndingSummary {
@@ -103,6 +104,7 @@ export class Hud {
   private readonly qualityIcon = byId<HTMLSpanElement>('quality-icon');
   private readonly btnPauseSound = byId<HTMLButtonElement>('btn-pause-sound');
   private readonly btnPauseQuality = byId<HTMLButtonElement>('btn-pause-quality');
+  private readonly btnHandMode = byId<HTMLButtonElement>('btn-hand-mode');
   private readonly btnSound = byId<HTMLButtonElement>('btn-sound');
   private readonly btnQuality = byId<HTMLButtonElement>('btn-quality');
   private readonly btnMenu = byId<HTMLButtonElement>('btn-menu');
@@ -165,6 +167,7 @@ export class Hud {
     this.btnPauseSound.addEventListener('click', () => this.cb.onSoundToggle());
     this.btnQuality.addEventListener('click', () => this.cb.onQualityToggle());
     this.btnPauseQuality.addEventListener('click', () => this.cb.onQualityToggle());
+    this.btnHandMode.addEventListener('click', () => this.cb.onHandModeToggle());
     // Clicking the dimmed backdrop closes the note (not the ending).
     this.noteModal.addEventListener('click', (e) => {
       if (e.target === this.noteModal) this.cb.onNoteClose();
@@ -572,6 +575,16 @@ export class Hud {
     this.btnQuality.setAttribute('aria-pressed', String(mode === 'high'));
     this.btnQuality.title = `Качество графики: ${label} (G)`;
     this.btnPauseQuality.textContent = `Графика: ${label}`;
+  }
+
+  setHandMode(mode: 'stroke' | 'grab'): void {
+    const grab = mode === 'grab';
+    this.btnHandMode.textContent = grab ? 'Рука: хватать' : 'Рука: гладить';
+    this.btnHandMode.setAttribute('aria-pressed', String(grab));
+    this.btnHandMode.setAttribute(
+      'aria-label',
+      grab ? 'Режим руки: хватать. Переключить на гладить' : 'Режим руки: гладить. Переключить на хватать',
+    );
   }
 
   setXRActive(active: boolean): void {
