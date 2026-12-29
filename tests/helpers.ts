@@ -1,0 +1,149 @@
+import { expect, Page } from '@playwright/test';
+
+export interface PupsState {
+  phase: 'loading' | 'title' | 'playing';
+  quality: string;
+  muted: boolean;
+  elapsedRun: number;
+  player: { x: number; z: number; yaw: number; pitch: number; activeHand: 'R' | 'L' };
+  progress: {
+    trust: number;
+    objectiveIndex: number;
+    objective: { id: string; title: string };
+    completed: string[];
+    tickleEnergy: number;
+    lullabyProgress: number;
+    inCradle: boolean;
+    carried: boolean;
+    asleep: boolean;
+    endingVariant: 'warm' | 'bitter' | null;
+    notesRead: string[];
+    notesTotal: number;
+    rockHalfCycles: number;
+  };
+  pups: {
+    usingFallback: boolean;
+    carried: boolean;
+    inCradle: boolean;
+    falling: boolean;
+    asleep: boolean;
+    grabMode: string | null;
+    grabAnchor: string | null;
+    position: [number, number, number];
+    headEuler: [number, number, number];
+    limbs: Record<string, { ik: boolean; target: [number, number, number] | null }>;
+    baseClip: string;
+    reaction: string | null;
+  };
+  basement: { usingFallback: boolean; lampLevel: number; doorProgress: number };
+  hoverAnchor: string | null;
+  hoverNote: string | null;
+  grab: { anchorId: string; mode: string; lifted: boolean; handSpeed: number } | null;
+  hud: { noteOpen: boolean; helpOpen: boolean; pauseOpen: boolean; endingOpen: boolean; prompt: string };
+  endingShown: boolean;
+  xrActive: boolean;
+}
+
+export interface ProjectedPoint {
+  x: number;
+  y: number;
+  visible: boolean;
+  world?: number[];
+}
+
+export async function getState(page: Page): Promise<PupsState> {
+  return page.evaluate(() => (window as unknown as { __PUPS__: { getState: () => PupsState } }).__PUPS__.getState());
+}
+
+export async function waitForState(
+  page: Page,
+  predicate: (state: PupsState, arg?: unknown) => boolean,
+  timeout = 45_000,
+  arg?: unknown,
+): Promise<PupsState> {
+  await page.waitForFunction(
+    ({ src, arg: a }) => {
+      const api = (window as unknown as { __PUPS__?: { getState: () => PupsState } }).__PUPS__;
+      if (!api) return false;
+      // eslint-disable-next-line no-new-func
+      const fn = new Function('s', 'arg', `return (${src})(s, arg)`) as (s: PupsState, a: unknown) => boolean;
+      return fn(api.getState(), a);
+    },
+    { src: predicate.toString(), arg },
+    { timeout, polling: 120 },
+  );
+  return getState(page);
+}
+
+export async function bootGame(page: Page, query = '?quality=low&autostart=1'): Promise<void> {
+  await page.goto(`/${query}`, { waitUntil: 'domcontentloaded' });
+  await waitForState(page, (s) => s.phase === 'playing', 90_000);
+  const state = await getState(page);
+  expect(state.pups.usingFallback, 'Pups GLB must be loaded (not the fallback rig)').toBe(false);
+  expect(state.basement.usingFallback, 'Basement GLB must be loaded (not the fallback room)').toBe(false);
+  await page.waitForTimeout(600);
+}
+
+export async function teleport(page: Page, x: number, z: number, yaw = 0, pitch = -0.4): Promise<void> {
+  await page.evaluate(([px, pz, py, pp]) => {
+    (window as unknown as { __PUPS__: { teleport: (x: number, z: number, yaw: number, pitch: number) => void } }).__PUPS__.teleport(px, pz, py, pp);
+  }, [x, z, yaw, pitch] as const);
+  await page.waitForTimeout(250);
+}
+
+export async function aimAtWorld(page: Page, x: number, y: number, z: number): Promise<void> {
+  await page.evaluate(([px, py, pz]) => {
+    (window as unknown as { __PUPS__: { lookAt: (x: number, y: number, z: number) => void } }).__PUPS__.lookAt(px, py, pz);
+  }, [x, y, z] as const);
+  await page.waitForTimeout(650);
+}
+
+export async function projectAnchor(page: Page, id: string): Promise<ProjectedPoint> {
+  const point = await page.evaluate((anchorId) => {
+    return (window as unknown as { __PUPS__: { projectAnchor: (id: string) => ProjectedPoint | null } }).__PUPS__.projectAnchor(anchorId);
+  }, id);
+  if (!point) throw new Error(`Anchor ${id} is not projected`);
+  return point;
+}
+
+export async function projectNote(page: Page, id: string): Promise<ProjectedPoint> {
+  const point = await page.evaluate((noteId) => {
+    return (window as unknown as { __PUPS__: { projectNote: (id: string) => ProjectedPoint | null } }).__PUPS__.projectNote(noteId);
+  }, id);
+  if (!point) throw new Error(`Note ${id} is not projected`);
+  return point;
+}
+
+/** Aim the camera at an anchor and return its screen position. */
+export async function aimAtAnchor(page: Page, id: string): Promise<ProjectedPoint> {
+  const world = await page.evaluate((anchorId) => {
+    const api = (window as unknown as {
+      __PUPS__: { projectAnchor: (id: string) => ProjectedPoint | null; lookAt: (x: number, y: number, z: number) => void };
+    }).__PUPS__;
+    const anchor = api.projectAnchor(anchorId);
+    if (anchor?.world) api.lookAt(anchor.world[0], anchor.world[1], anchor.world[2]);
+    return anchor;
+  }, id);
+  if (!world) throw new Error(`Unknown anchor ${id}`);
+  await page.waitForTimeout(650);
+  return projectAnchor(page, id);
+}
+
+/** Small left-right stroke around a screen point. */
+export async function stroke(
+  page: Page,
+  x: number,
+  y: number,
+  radiusX = 22,
+  radiusY = 4,
+  steps = 6,
+  delayMs = 40,
+  phase = 0,
+): Promise<void> {
+  for (let i = 0; i < steps; i += 1) {
+    const px = x + Math.sin(phase + i * 1.05) * radiusX;
+    const py = y + Math.cos(phase * 0.8 + i * 1.1) * radiusY;
+    await page.mouse.move(px, py, { steps: 1 });
+    await page.waitForTimeout(delayMs);
+  }
+}

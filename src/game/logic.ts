@@ -105,7 +105,7 @@ export interface ProgressSnapshot {
 }
 
 const START_TRUST = 40;
-export const WARM_TRUST_THRESHOLD = 65;
+export const WARM_TRUST_THRESHOLD = 62;
 export const LULLABY_SECONDS = 4.5;
 export const TICKLE_CHARGE_SECONDS = 0.55;
 export const HOLD_ROCK_CYCLES = 2;
@@ -139,6 +139,7 @@ export class GameProgress {
   private cooCooldown = 0;
   private carriedTime = 0;
   private notesRewardCount = 0;
+  private cradleRewarded = false;
 
   reset(): void {
     this.trust = START_TRUST;
@@ -161,6 +162,7 @@ export class GameProgress {
     this.cooCooldown = 0;
     this.carriedTime = 0;
     this.notesRewardCount = 0;
+    this.cradleRewarded = false;
   }
 
   drainEvents(): GameEvent[] {
@@ -291,7 +293,10 @@ export class GameProgress {
       if (this.asleep) return;
       this.inCradle = true;
       this.rockHalfCycles = 0;
-      this.addTrust(4);
+      if (!this.cradleRewarded) {
+        this.cradleRewarded = true;
+        this.addTrust(4);
+      }
       this.complete('cradle');
       if (this.cooCooldown <= 0) {
         this.cooCooldown = 2.5;
