@@ -105,6 +105,15 @@ export class Hud {
   private readonly btnPauseQuality = byId<HTMLButtonElement>('btn-pause-quality');
   private readonly btnSound = byId<HTMLButtonElement>('btn-sound');
   private readonly btnQuality = byId<HTMLButtonElement>('btn-quality');
+  private readonly btnMenu = byId<HTMLButtonElement>('btn-menu');
+  private readonly btnHelpTitle = byId<HTMLButtonElement>('btn-help-title');
+  private readonly btnHelpClose = byId<HTMLButtonElement>('btn-help-close');
+  private readonly btnNoteClose = byId<HTMLButtonElement>('btn-note-close');
+  private readonly btnResume = byId<HTMLButtonElement>('btn-resume');
+  private readonly btnEndingAgain = byId<HTMLButtonElement>('btn-ending-again');
+  private readonly onboardingHint = byId<HTMLElement>('onboarding-hint');
+  private readonly btnOnboardingDismiss = byId<HTMLButtonElement>('btn-onboarding-dismiss');
+  private readonly sleepBarWrap = byId<HTMLDivElement>('sleep-bar-wrap');
 
   private readonly dotEls: HTMLSpanElement[] = [];
   private lastPrompt = '';
@@ -118,6 +127,9 @@ export class Hud {
   private pauseOpen = false;
   private endingOpen = false;
   private toastTimers = new Set<number>();
+  private onboardingVisible = false;
+  private onboardingTimer = 0;
+  private readonly focusReturn = new Map<HTMLElement, HTMLElement | null>();
 
   constructor(callbacks: HudCallbacks) {
     this.cb = callbacks;
@@ -133,16 +145,18 @@ export class Hud {
     this.btnStart.addEventListener('click', () => this.cb.onStart());
     this.btnVrTitle.addEventListener('click', () => this.cb.onVR());
     this.btnVrPause.addEventListener('click', () => this.cb.onVR());
-    byId('btn-help-title').addEventListener('click', () => this.cb.onHelpOpen());
+    this.btnHelpTitle.addEventListener('click', () => this.cb.onHelpOpen());
     byId('btn-pause-help').addEventListener('click', () => this.cb.onHelpOpen());
-    byId('btn-help-close').addEventListener('click', () => this.cb.onHelpClose());
-    byId('btn-menu').addEventListener('click', () => this.cb.onPause());
-    byId('btn-resume').addEventListener('click', () => this.cb.onResume());
+    this.btnHelpClose.addEventListener('click', () => this.cb.onHelpClose());
+    this.btnMenu.addEventListener('click', () => this.cb.onPause());
+    this.btnResume.addEventListener('click', () => this.cb.onResume());
     byId('btn-clear-pose').addEventListener('click', () => this.cb.onClearPose());
     byId('btn-restart').addEventListener('click', () => this.cb.onRestart());
-    byId('btn-ending-again').addEventListener('click', () => this.cb.onRestart());
+    this.btnEndingAgain.addEventListener('click', () => this.cb.onRestart());
     byId('btn-ending-stay').addEventListener('click', () => this.cb.onEndingStay());
-    byId('btn-note-close').addEventListener('click', () => this.cb.onNoteClose());
+    this.btnNoteClose.addEventListener('click', () => this.cb.onNoteClose());
+    this.btnOnboardingDismiss.addEventListener('click', () => this.dismissOnboarding());
+    document.addEventListener('keydown', (e) => this.onFocusTrapKeydown(e));
     this.btnSound.addEventListener('click', () => this.cb.onSoundToggle());
     this.btnPauseSound.addEventListener('click', () => this.cb.onSoundToggle());
     this.btnQuality.addEventListener('click', () => this.cb.onQualityToggle());
@@ -154,6 +168,102 @@ export class Hud {
     this.helpModal.addEventListener('click', (e) => {
       if (e.target === this.helpModal) this.cb.onHelpClose();
     });
+  }
+
+  private topModal(): HTMLElement | null {
+    if (!this.endingScreen.classList.contains('hidden')) return this.endingScreen;
+    if (!this.helpModal.classList.contains('hidden')) return this.helpModal;
+    if (!this.noteModal.classList.contains('hidden')) return this.noteModal;
+    if (!this.pauseMenu.classList.contains('hidden')) return this.pauseMenu;
+    return null;
+  }
+
+  private focusableIn(root: HTMLElement): HTMLElement[] {
+    const selector =
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    return Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(
+      (el) => !el.closest('.hidden') && el.getClientRects().length > 0,
+    );
+  }
+
+  private onFocusTrapKeydown(e: KeyboardEvent): void {
+    if (e.key !== 'Tab') return;
+    const modal = this.topModal();
+    if (!modal) return;
+    const items = this.focusableIn(modal);
+    if (items.length === 0) {
+      e.preventDefault();
+      modal.focus({ preventScroll: true });
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || !modal.contains(active)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus({ preventScroll: true });
+      return;
+    }
+    if (e.shiftKey && active === first) {
+      e.preventDefault();
+      last.focus({ preventScroll: true });
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus({ preventScroll: true });
+    }
+  }
+
+  private syncBackgroundAria(): void {
+    const modalOpen = this.isModalOpen;
+    for (const el of [this.title, this.hud]) {
+      if (modalOpen || el.classList.contains('hidden')) el.setAttribute('aria-hidden', 'true');
+      else el.removeAttribute('aria-hidden');
+    }
+  }
+
+  private openDialog(modal: HTMLElement, initialFocus: HTMLElement | null, fallback: HTMLElement | null = null): void {
+    const active = document.activeElement;
+    const prev =
+      active instanceof HTMLElement && active !== document.body && active !== document.documentElement
+        ? active
+        : fallback;
+    this.focusReturn.set(modal, prev);
+    modal.classList.remove('hidden');
+    modal.removeAttribute('aria-hidden');
+    this.syncBackgroundAria();
+    const target = initialFocus ?? this.focusableIn(modal)[0] ?? null;
+    target?.focus({ preventScroll: true });
+  }
+
+  private closeDialog(modal: HTMLElement): void {
+    const wasOpen = !modal.classList.contains('hidden');
+    modal.classList.add('hidden');
+    modal.setAttribute('aria-hidden', 'true');
+    this.syncBackgroundAria();
+    if (!wasOpen) return;
+    const prev = this.focusReturn.get(modal) ?? null;
+    this.focusReturn.delete(modal);
+    if (prev && prev.isConnected && !prev.closest('.hidden') && prev.getClientRects().length > 0) {
+      prev.focus({ preventScroll: true });
+    }
+  }
+
+  private showOnboarding(): void {
+    window.clearTimeout(this.onboardingTimer);
+    this.onboardingHint.classList.remove('hidden', 'is-leaving');
+    this.onboardingVisible = true;
+  }
+
+  private dismissOnboarding(): void {
+    if (!this.onboardingVisible) return;
+    this.onboardingVisible = false;
+    window.clearTimeout(this.onboardingTimer);
+    this.onboardingHint.classList.add('is-leaving');
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    this.onboardingTimer = window.setTimeout(() => {
+      this.onboardingHint.classList.add('hidden');
+      this.onboardingHint.classList.remove('is-leaving');
+    }, reduced ? 0 : 280);
   }
 
   setBoot(progress: number, text: string): void {
@@ -176,6 +286,7 @@ export class Hud {
     document.body.classList.remove('is-playing');
     document.body.classList.add('is-title');
     this.setPointerVisible(false);
+    this.syncBackgroundAria();
   }
 
   enterGame(canVR: boolean): void {
@@ -188,6 +299,8 @@ export class Hud {
     this.lastObjective = -1;
     this.lastAsleep = null;
     this.lastTrust = -1;
+    this.showOnboarding();
+    this.syncBackgroundAria();
   }
 
   setVRAvailable(canVR: boolean): void {
@@ -199,12 +312,12 @@ export class Hud {
 
   openPause(): void {
     this.pauseOpen = true;
-    this.pauseMenu.classList.remove('hidden');
+    this.openDialog(this.pauseMenu, this.btnResume, this.btnMenu);
   }
 
   closePause(): void {
     this.pauseOpen = false;
-    this.pauseMenu.classList.add('hidden');
+    this.closeDialog(this.pauseMenu);
   }
 
   get isPaused(): boolean {
@@ -213,12 +326,13 @@ export class Hud {
 
   openHelp(): void {
     this.helpOpen = true;
-    this.helpModal.classList.remove('hidden');
+    const fallback = !this.title.classList.contains('hidden') ? this.btnHelpTitle : this.btnMenu;
+    this.openDialog(this.helpModal, this.btnHelpClose, fallback);
   }
 
   closeHelp(): void {
     this.helpOpen = false;
-    this.helpModal.classList.add('hidden');
+    this.closeDialog(this.helpModal);
   }
 
   get isHelpOpen(): boolean {
@@ -230,13 +344,13 @@ export class Hud {
     this.noteKicker.textContent = `Записка ${index + 1} из ${NOTES.length} · ${note.hint}`;
     this.noteTitle.textContent = note.title.replace(/^Записка [IVX]+ · /, '');
     this.noteText.textContent = note.text;
-    this.noteModal.classList.remove('hidden');
+    this.openDialog(this.noteModal, this.btnNoteClose, this.btnMenu);
     this.setPointerVisible(false);
   }
 
   closeNote(): void {
     this.noteOpen = false;
-    this.noteModal.classList.add('hidden');
+    this.closeDialog(this.noteModal);
   }
 
   get isNoteOpen(): boolean {
@@ -254,15 +368,15 @@ export class Hud {
     this.endingTrust.textContent = String(summary.trust);
     this.endingNotes.textContent = `${summary.notesRead} / ${summary.notesTotal}`;
     this.endingTime.textContent = formatTime(summary.elapsedSeconds);
-    this.endingScreen.classList.remove('hidden');
     this.hud.classList.add('hidden');
+    this.openDialog(this.endingScreen, this.btnEndingAgain, null);
     document.body.classList.remove('is-playing');
     this.setPointerVisible(false);
   }
 
   hideEnding(): void {
     this.endingOpen = false;
-    this.endingScreen.classList.add('hidden');
+    this.closeDialog(this.endingScreen);
   }
 
   get isEndingOpen(): boolean {
@@ -308,14 +422,23 @@ export class Hud {
       this.lastTrustTone = tone;
     }
     this.notesCounter.textContent = `Записки: ${state.notesRead.length} / ${state.notesTotal}`;
+    this.notesCounter.setAttribute('aria-label', `Прочитано записок: ${state.notesRead.length} из ${state.notesTotal}`);
+    this.notesCounter.classList.toggle(
+      'notes-complete',
+      state.notesTotal > 0 && state.notesRead.length >= state.notesTotal,
+    );
 
     const showSleep = state.inCradle || state.lullabyProgress > 0.01 || state.asleep;
     this.sleepCard.classList.toggle('hidden', !showSleep);
     if (showSleep) {
-      const pct = Math.round(state.lullabyProgress * 100);
-      this.sleepValue.textContent = state.asleep ? '100%' : `${pct}%`;
+      const pct = state.asleep ? 100 : Math.round(state.lullabyProgress * 100);
+      this.sleepValue.textContent = `${pct}%`;
       this.sleepFill.style.width = `${Math.max(0, pct)}%`;
+      this.sleepBarWrap.setAttribute('aria-valuenow', String(pct));
+      this.sleepBarWrap.setAttribute('aria-valuetext', `${pct}%`);
     }
+
+    if (state.completed.length >= 1) this.dismissOnboarding();
   }
 
   pulseObjective(): void {
@@ -389,6 +512,7 @@ export class Hud {
     this.soundIcon.textContent = muted ? '×' : '♪';
     this.btnSound.classList.toggle('is-off', muted);
     this.btnSound.setAttribute('aria-pressed', String(muted));
+    this.btnSound.setAttribute('aria-label', muted ? 'Включить звук' : 'Выключить звук');
     this.btnSound.title = muted ? 'Включить звук (M)' : 'Выключить звук (M)';
     this.btnPauseSound.textContent = `Звук: ${muted ? 'выкл' : 'вкл'}`;
   }
@@ -397,6 +521,8 @@ export class Hud {
     const label = mode === 'high' ? 'высокое' : 'низкое';
     this.qualityIcon.textContent = mode === 'high' ? 'HQ' : 'LQ';
     this.btnQuality.classList.toggle('is-off', mode === 'low');
+    this.btnQuality.setAttribute('aria-label', `Качество графики: ${label}. Переключить`);
+    this.btnQuality.setAttribute('aria-pressed', String(mode === 'high'));
     this.btnQuality.title = `Качество графики: ${label} (G)`;
     this.btnPauseQuality.textContent = `Графика: ${label}`;
   }
