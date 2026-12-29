@@ -3,7 +3,7 @@
 - **Дата:** 29 декабря 2026
 - **Репозиторий:** [gorecode/vr-babydoll](https://github.com/gorecode/vr-babydoll) (публичный)
 - **Живая демка:** [gorecode.github.io/vr-babydoll](https://gorecode.github.io/vr-babydoll/)
-- **Текущая итерация:** 4 (мобильный ввод, XR-стенд, оптимизация подвала) — см. [`docs/ITERATIONS.md`](ITERATIONS.md)
+- **Текущая итерация:** 5 (независимое QA итерации 4, фоторежим и touch-подсказки) — см. [`docs/ITERATIONS.md`](ITERATIONS.md)
 - **Лицензия:** MIT
 
 ## 1. Что сдано
@@ -12,10 +12,12 @@
 |---|---|---|
 | Игра | Three.js + WebXR сцена: подвал, Пупс, две 3D-руки, захват/IK/щекотка/укачивание, 5 целей, 3 записки, 2 финала | `src/`, `index.html`, `public/models/` |
 | Пупс | GLB 9,10 МБ, 108 898 треугольников, 5 skinned-мешей, 40 костей, 6 клипов, 6 PBR-текстур (до 2048), ногти, уши, ~900 прядей волос, боди со швами и звёздочкой | `public/models/pups.glb`, `tools/blender/build_baby.py`, `docs/BABY_ASSET.md` |
-| Подвал | GLB 7,73 МБ, 68 778 треугольников, 39 мешей, 35 материалов, 45 текстур | `public/models/basement.glb`, `tools/blender/build_basement.py`, `docs/ENV_ASSET.md` |
+| Подвал | GLB 3,74 МиБ (−52%), 53 530 треугольников, 13 мешей, 35 материалов, 42 текстуры (декодированная память ≈34,1 МиБ, −73%), контрактные узлы и `Papers` сохранены | `public/models/basement.glb`, `tools/blender/build_basement.py`, `docs/ENV_ASSET.md`, `docs/ITER4_BASEMENT_OPT.md` |
 | Звук | Процедурный Web Audio движок (~1600 строк): эмбиент, 14 SFX, колыбельная, сердцебиение | `src/audio/AudioEngine.ts`, `docs/AUDIO.md` |
 | UI | Титульный экран в стиле советского киноплаката, HUD, записки, помощь, пауза, финалы, мобильная вёрстка | `index.html`, `src/style.css`, `src/ui/Hud.ts` |
-| Тесты | 22 unit-теста (логика, IK, аудио) + 18 E2E-сценариев Playwright с реальным вводом (включая онбординг, доступность, регрессии QA, perf-smoke, QA3-fixes) | `src/**/*.test.ts`, `tests/` |
+| Тесты | 22 unit-теста + 32 E2E-сценария Playwright: 18 базовых, 8 touch (CDP touch-эмуляция), 6 XR mock (реальный Three.js WebXRManager через фейковый XRSession) | `src/**/*.test.ts`, `tests/` |
+| Мобильный ввод | Джойстик, обзор пальцем, кнопка «Рука: гладить / хватать», touch-справка, адаптивная вёрстка 390×844 и 844×390 | `docs/TOUCH.md`, `tests/touch.spec.ts` |
+| XR-стенд | Mock WebXR: вход/выход, рендер XR-кадров, луч контроллера, hand-tracking, локомоция, выход при захвате | `docs/XR_TESTING.md`, `tests/xr-mock.spec.ts`, `tests/xr-helpers.ts` |
 | CI/CD | GitHub Actions: typecheck, unit, build, strict asset check, E2E; автодеплой GitHub Pages | `.github/workflows/ci.yml`, `pages.yml` |
 | Документация | README, контракты, отчёты по ассетам/звуку, независимое QA-ревью | `README.md`, `docs/` |
 
@@ -38,6 +40,9 @@
 | [#13](https://github.com/gorecode/vr-babydoll/pull/13) | QA-агент итерации 3 | Независимое QA итерации 2: `docs/QA_ITER3.md`, 40+ скриншотов; D1–D8 подтверждены, найдены 4 minor-дефекта | смержен |
 | [#14](https://github.com/gorecode/vr-babydoll/pull/14) | ведущий агент | Исправления QA3-1…5 (стек модалок, мобильный HUD, онбординг, документация, кэш DOM), 2 e2e | смержен |
 | [#15](https://github.com/gorecode/vr-babydoll/pull/15) | агент «Производительность · итерация 3» | −43% JS-шага в среднем, адаптивный render scale, `?stats=1`, `docs/PERF.md`, 2 e2e | смержен |
+| [#17](https://github.com/gorecode/vr-babydoll/pull/17) | агент «Оптимизация подвала · итерация 4» | `basement.glb` 7,73→3,74 МиБ, узлы 39→13, примитивы 83→50, VRAM текстур −73%, `Static_Props` | смержен |
+| [#18](https://github.com/gorecode/vr-babydoll/pull/18) | агент «Touch · итерация 4» | Сенсорное управление: джойстик, обзор, режимы «гладить/хватать», 8 e2e, `docs/TOUCH.md` | смержен |
+| [#19](https://github.com/gorecode/vr-babydoll/pull/19) | агент «XR-стенд · итерация 4» | Mock WebXR-стенд с реальным Three.js WebXRManager, 6 e2e, `docs/XR_TESTING.md`; подтверждённых XR-дефектов нет | смержен |
 
 ## 3. Независимое QA-ревью и исправления
 
@@ -62,13 +67,14 @@ QA-агент (DeepSeek V4.1 Flash) провёл независимое тест
 
 - `npm run typecheck` — без ошибок.
 - `npm test` — 22 unit-теста (логика прогресса и финалов, two-bone IK, аудио-движок без AudioContext).
-- `npm run test:e2e` — 18 сценариев Playwright (CI: system Chrome, программный WebGL, `?quality=low`): титул/справка/мобильная вёрстка, онбординг и доступность, полный нежный проход до тёплого финала, три записки, сгибание конечностей и головы, пауза/звук/рестарт, регрессии D1–D3. CI-job e2e проходит на GitHub Actions.
-- `npm run check:assets --strict` — `pups.glb` (9,10 МБ, 108 898 треугольников, 6 клипов) и `basement.glb` (7,73 МБ, 68 778 треугольников) проходят проверку.
+- `npm run test:e2e` — 32 сценария Playwright (CI: system Chrome, программный WebGL, `?quality=low`): титул/справка/мобильная вёрстка, онбординг и доступность, полный нежный проход до тёплого финала, три записки, сгибание конечностей и головы, пауза/звук/рестарт, регрессии D1–D3. CI-job e2e проходит на GitHub Actions.
+- `npm run check:assets --strict` — `pups.glb` (9,10 МБ, 108 898 треугольников, 6 клипов) и `basement.glb` (3,74 МиБ, 53 530 треугольников, 13 мешей) проходят проверку.
 - Живой деплой проверен в headless Chrome: `https://gorecode.github.io/vr-babydoll/` — титул, старт, реальные GLB, ошибок консоли нет.
 
 ## 5. Честные ограничения
 
-- **WebXR не проверен на реальной гарнитуре.** В среде сборки нет VR-устройства; код WebXR (контроллеры, hand-tracking по суставам, локомоция стиком, XR-захват) реализован по спецификации Three.js и проверен статически/юнит-подобно, но не на железе. Кнопка VR на десктопе скрыта, если браузер не сообщает о поддержке `immersive-vr`.
+- **WebXR не проверен на реальной гарнитуре.** В среде сборки нет VR-устройства; в итерации 4 добавлен mock-стенд (`tests/xr-mock.spec.ts`), который через фейковый `XRSession` прогоняет реальный Three.js `WebXRManager`: вход/выход, рендер XR-кадров, контроллеры, hand-tracking, локомоция, выход при захвате. Это ловит регрессии логики, но не заменяет проверку на шлеме (композитор, реальные позы, профили контроллеров).
+- **Touch проверен в headless-эмуляции.** Джойстик, обзор, «гладить/хватать» и вёрстка 390×844 / 844×390 проверены через Playwright CDP touch-события; на реальных iOS/Android и в мобильном Safari/Firefox не тестировались.
 - **Пупс — стилизованная reborn-кукла, не фотореализм.** После итерации 2 лицо, кожа, волосы, кисти и боди стали заметно убедительнее, но процедурная геометрия в Blender всё ещё уступает скульптуре/фотограмметрии уровня AAA; нижние веки слегка припухлые, волосы — геометрические пряди. Ограничения описаны в `docs/BABY_ASSET.md`.
 - **Звук процедурный.** Голосовые реакции синтезированы (formant-фильтры), а не записаны с живым голосом; оценка на слух человеком не проводилась.
 - **Производительность измерена на SwiftShader.** Абсолютные мс/FPS в `docs/PERF.md` — программный рендер на общем VPS; на реальном GPU кадр быстрее. Адаптивный render scale проверен при DPR=2 в headless, не на слабых мобильных GPU.

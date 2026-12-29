@@ -49,17 +49,26 @@
 
 Итог итерации 3: `main` = `d3599bf`, 22 unit-теста, 18 e2e-тестов, GitHub Pages задеплоен (13:44 UTC).
 
-## Итерация 4 · мобильный ввод, XR-стенд и оптимизация ассета (в работе)
+## Итерация 4 · мобильный ввод, XR-стенд и оптимизация ассета (завершена, влита в `main` 2315c2f)
+
+| PR | Задача | Агент | Что сделано | CI |
+|---|---|---|---|---|
+| [#17](https://github.com/gorecode/vr-babydoll/pull/17) | `iter4-basement-opt` | bb912d91 | `basement.glb`: 7,73 → **3,74 МиБ (−51,7%)**, узлы 39 → 13, draw-primitives 83 → 50 (−40%), декодированная память текстур ≈125,5 → **34,1 МиБ (−72,8%)**, треугольники 68 778 → 53 530; 27 статических пропсов объединены в `Static_Props`, все контрактные узлы (Table_Top, Cradle, Door, Lamp_Bulb, Lamp_Cord, стены/пол/потолок, Papers) сохранены; draw calls в `low playing` 180 → 162. Превью до/после и `docs/ITER4_BASEMENT_OPT.md` | check + e2e (9m45s) ✅ |
+| [#18](https://github.com/gorecode/vr-babydoll/pull/18) | `iter4-touch` | b7de9760 | Сенсорное управление: `body.touch-mode` (coarse pointer или `?touch=1`), виртуальный джойстик, обзор пальцем, кнопка «Рука: гладить / хватать» (щекотка/убаюкивание/чтение записок без захвата vs захват/перенос/колыбель), touch-справка и промпты, адаптивная вёрстка 390×844 и 844×390; 8 новых e2e (`tests/touch.spec.ts`), `docs/TOUCH.md` | check + e2e (12m15s) ✅ |
+| [#19](https://github.com/gorecode/vr-babydoll/pull/19) | `iter4-xr-test` | 44597f92 | Mock WebXR через `addInitScript`: фейковые `navigator.xr`, `XRSession`, `XRWebGLLayer`, `XRFrame`, два контроллера с gamepad и hand-tracking суставы; Three.js `WebXRManager` реально проходит сессию и XR-цикл. 6 сценариев (`tests/xr-mock.spec.ts`): вход/выход, рендер XR-кадров, луч контроллера (захват/подъём/rock/колыбель), hand-tracking (`pickNear`, touch/tickle), локомоция с коллизиями, выход при захвате и финал. Подтверждённых дефектов XR не выявлено; `docs/XR_TESTING.md` | check + e2e (10m10s) ✅ |
+
+Итог итерации 4: `main` = `2315c2f`, 22 unit-теста, **32 e2e-теста** (18 базовых + 8 touch + 6 XR mock), живая демка задеплоена. Ограничения: touch проверен в headless Chrome CDP-эмуляции (не на реальном iOS/Android), XR — через mock WebXR (не на шлеме), в touch-режиме objective-hint ещё содержал ЛКМ/ПКМ (исправляется в итерации 5).
+
+## Итерация 5 · независимое QA итерации 4, фоторежим и touch-подсказки (в работе)
 
 | Задача | Агент | Ветка | Зона | Статус |
 |---|---|---|---|---|
-| `iter4-touch` | b7de9760 | `iter4/touch` | `Game.ts`, `Hud.ts`, `index.html`, `style.css`, `tests/touch.spec.ts`, `docs/TOUCH.md` — сенсорное управление: джойстик, обзор, режимы «гладить/хватать», помощь | в работе |
-| `iter4-xr-test` | 44597f92 | `review/iter4-xr` | `tests/xr-mock.spec.ts`, `docs/XR_TESTING.md` — автоматический XR-стенд без железа: контроллеры, hand-tracking, локомоция, выход из XR | в работе |
-| `iter4-basement-opt` | bb912d91 | `iter4/basement-opt` | `tools/blender/build_basement.py`, `public/models/basement.glb`, `docs/ITER4_BASEMENT_OPT.md` — меньше VRAM/текстур и draw calls при сохранении вида и контракта узлов | в работе |
+| `iter5-qa` | 07cd4136 | `review/iter5-qa` | `docs/QA_ITER4.md`, `docs/assets/qa4/*` — независимая проверка touch, перфа, оптимизированного подвала, XR-стенда, регрессий и документации | в работе |
+| `iter5-photo` | 08650862 | `iter5/photo` | `Game.ts`, `Hud.ts`, `index.html`, `style.css`, `tests/photo-touch-hints.spec.ts`, `docs/PHOTO_MODE.md` — фоторежим (P / кнопка), скрытие HUD и рук, блокировка взаимодействий, выход по Esc; touch-тексты целей без ЛКМ/ПКМ | в работе |
 
 ### Как устроен loop
 
 1. Координатор ведёт реестр задач Paseo (`paseo-coordinator`, `project.py`) и watch-автоматизацию каждые 15 минут на 24 часа (`paseo-coordinator/srv_QYNXAvNm1Qwm/prj_9b930fad89367bf2`, job `job_1280c9bc266aac11`).
 2. Каждая итерация формулирует 2–4 независимых результата с непересекающимися зонами файлов; писатели запускаются в отдельных worktree на DeepSeek V4.1 Flash.
-3. Агент открывает PR в `main` (никогда не мержит сам); CI прогоняет typecheck, 22 unit-теста, build, strict asset check и все e2e-сценарии на system Chrome.
-4. Координатор проверяет диффы/скриншоты, при необходимости обновляет ветку от `main`, ждёт зелёный CI, мержит и проверяет живой GitHub Pages; затем запускает следующую волну. Находки QA и статические замечания становятся задачами следующей итерации (D1–D8 → QA3-1…5 → XR/ touch-ветка).
+3. Агент открывает PR в `main` (никогда не мержит сам); CI прогоняет typecheck, 22 unit-теста, build, strict asset check и все e2e-сценарии на system Chrome (сейчас 32+, время job ~10–15 мин, таймаут 25 мин).
+4. Координатор проверяет диффы/скриншоты, при необходимости обновляет ветку от `main`, ждёт зелёный CI, мержит и проверяет живой GitHub Pages; затем запускает следующую волну. Находки QA и статические замечания становятся задачами следующей итерации (D1–D8 → QA3-1…5 → touch/XR/perf → QA4).
