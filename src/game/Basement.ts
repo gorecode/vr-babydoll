@@ -1,0 +1,720 @@
+import {
+  AdditiveBlending,
+  BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
+  CanvasTexture,
+  Color,
+  ConeGeometry,
+  DirectionalLight,
+  DoubleSide,
+  Group,
+  HemisphereLight,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  Object3D,
+  PlaneGeometry,
+  PointLight,
+  Points,
+  PointsMaterial,
+  Raycaster,
+  RingGeometry,
+  ShaderMaterial,
+  SphereGeometry,
+  SpotLight,
+  Sprite,
+  SpriteMaterial,
+  Vector3,
+} from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { CRADLE, DOOR, ROOM, TABLE } from './world';
+
+export interface NoteMarker {
+  id: string;
+  mesh: Mesh;
+  glow: Sprite;
+  collected: boolean;
+}
+
+const LAMP_POS = new Vector3(0, 2.15, -0.35);
+const LAMP_FOCUS = new Vector3(0, 0.86, -0.35);
+
+function makeRadialTexture(inner: string, outer: string, size = 128): CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, inner);
+  g.addColorStop(0.45, outer);
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new CanvasTexture(c);
+  tex.colorSpace = 'srgb';
+  return tex;
+}
+
+function makeDustSprite(): CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const s = 32;
+  const c = document.createElement('canvas');
+  c.width = c.height = s;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+  g.addColorStop(0, 'rgba(255,244,224,1)');
+  g.addColorStop(0.35, 'rgba(255,238,210,0.55)');
+  g.addColorStop(1, 'rgba(255,238,210,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, s, s);
+  const tex = new CanvasTexture(c);
+  tex.colorSpace = 'srgb';
+  return tex;
+}
+
+function makeNoteTexture(roman: string): CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const w = 256;
+  const h = 352;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, '#e8dbbd');
+  bg.addColorStop(0.55, '#d9c9a4');
+  bg.addColorStop(1, '#c4b189');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < 16; i += 1) {
+    const x = (i * 97) % w;
+    const y = (i * 53 + 31) % h;
+    const r = 18 + ((i * 29) % 42);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, i % 2 ? 'rgba(92,68,34,0.16)' : 'rgba(255,248,225,0.18)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  ctx.strokeStyle = 'rgba(72,56,34,0.17)';
+  ctx.lineWidth = 1;
+  for (let y = 108; y < h - 30; y += 23) {
+    ctx.beginPath();
+    ctx.moveTo(26, y);
+    ctx.lineTo(w - 24, y + ((y * 7) % 5) - 2);
+    ctx.stroke();
+  }
+  // Pseudo-handwriting strokes; the readable text is opened in the note modal.
+  ctx.strokeStyle = 'rgba(38,30,22,0.72)';
+  ctx.lineWidth = 2.1;
+  ctx.lineCap = 'round';
+  let seed = roman.charCodeAt(0) * 91 + 17;
+  const rnd = (): number => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  for (let line = 0; line < 8; line += 1) {
+    const y = 115 + line * 23 + (rnd() - 0.5) * 2;
+    const endX = line === 7 ? 112 + rnd() * 40 : w - 30 - rnd() * 28;
+    let x = 28 + rnd() * 8;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    while (x < endX) {
+      const dx = 5 + rnd() * 11;
+      ctx.quadraticCurveTo(x + dx * 0.5, y - 5 - rnd() * 5, x + dx, y + (rnd() - 0.5) * 2);
+      x += dx;
+      if (rnd() < 0.17) {
+        ctx.moveTo(x + 4, y);
+        x += 4;
+      }
+    }
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(120,40,28,0.9)';
+  ctx.font = '700 42px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(roman, w / 2, 62);
+  ctx.strokeStyle = 'rgba(120,40,28,0.6)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(w / 2 - 34, 78);
+  ctx.lineTo(w / 2 + 34, 78);
+  ctx.stroke();
+  const tex = new CanvasTexture(c);
+  tex.colorSpace = 'srgb';
+  return tex;
+}
+
+/** Procedural + GLB basement, lights, notes, lamp, door and atmosphere. */
+export class Basement {
+  readonly root = new Group();
+  readonly notes: NoteMarker[] = [];
+  usingFallback = false;
+  loaded = false;
+
+  private gltfRoot: Object3D | null = null;
+  private lampBulb: Object3D | null = null;
+  private doorNode: Object3D | null = null;
+  private doorBaseRotationY = 0;
+  private doorOpenTarget = 0;
+  private doorOpenProgress = 0;
+
+  private spot: SpotLight | null = null;
+  private lampPoint: PointLight | null = null;
+  private hemi: HemisphereLight | null = null;
+  private fillDir: DirectionalLight | null = null;
+  private cradleFill: PointLight | null = null;
+  private doorLight: PointLight | null = null;
+  private doorGlow: Mesh | null = null;
+  private coneMat: ShaderMaterial | null = null;
+  private dust: Points | null = null;
+  private dustBase: Float32Array | null = null;
+  private dustSpeeds: Float32Array | null = null;
+  private cradleHighlight: Mesh | null = null;
+  private cradleHighlightMat: MeshBasicMaterial | null = null;
+  private cradleHighlightVisible = false;
+
+  private bulbMaterials: Array<{ mat: MeshStandardMaterial; baseIntensity: number }> = [];
+  private lampLevel = 1;
+  private burst = 0;
+  private flickerValue = 1;
+  private shadowMapSize = 2048;
+  private highQuality = true;
+  private shadowsEnabled = true;
+
+  async load(url: string): Promise<void> {
+    try {
+      const gltf = await new GLTFLoader().loadAsync(url);
+      this.gltfRoot = gltf.scene;
+      this.root.add(gltf.scene);
+      this.prepareMeshes(gltf.scene);
+      this.findNodes(gltf.scene);
+      this.usingFallback = false;
+    } catch (error) {
+      console.warn('[Basement] GLB failed to load, using procedural fallback:', error);
+      this.buildFallback();
+      this.usingFallback = true;
+    }
+    this.setupLights();
+    this.setupAtmosphere();
+    this.setupCradleHighlight();
+    this.setupNotes();
+    this.loaded = true;
+  }
+
+  private prepareMeshes(root: Object3D): void {
+    root.traverse((o) => {
+      const mesh = o as Mesh;
+      if (!mesh.isMesh) return;
+      const lower = mesh.name.toLowerCase();
+      const structural = lower.includes('floor') || lower.includes('ceiling') || lower.includes('wall');
+      mesh.castShadow = !structural;
+      mesh.receiveShadow = true;
+    });
+  }
+
+  private findNodes(root: Object3D): void {
+    this.lampBulb = root.getObjectByName('Lamp_Bulb') ?? null;
+    this.doorNode = root.getObjectByName('Door') ?? null;
+    if (this.doorNode) this.doorBaseRotationY = this.doorNode.rotation.y;
+    this.bulbMaterials = [];
+    if (this.lampBulb) {
+      const mats = new Set<MeshStandardMaterial>();
+      this.lampBulb.traverse((o) => {
+        const mesh = o as Mesh;
+        const m = mesh.material;
+        if (m && !Array.isArray(m) && (m as MeshStandardMaterial).isMeshStandardMaterial) {
+          mats.add(m as MeshStandardMaterial);
+        }
+      });
+      for (const mat of mats) {
+        mat.emissive = new Color(0xffc27a);
+        mat.emissiveIntensity = 2.2;
+        this.bulbMaterials.push({ mat, baseIntensity: 2.2 });
+      }
+    }
+    if (this.bulbMaterials.length === 0) {
+      const bulb = new Mesh(
+        new SphereGeometry(0.045, 16, 12),
+        new MeshStandardMaterial({ color: 0xffe3b0, emissive: 0xffc27a, emissiveIntensity: 2.2, roughness: 0.3 }),
+      );
+      bulb.position.copy(LAMP_POS);
+      this.root.add(bulb);
+      const mat = bulb.material as MeshStandardMaterial;
+      this.bulbMaterials.push({ mat, baseIntensity: 2.2 });
+    }
+  }
+
+  private buildFallback(): void {
+    const concrete = new MeshStandardMaterial({ color: 0x5a5c55, roughness: 0.95 });
+    const concreteDark = new MeshStandardMaterial({ color: 0x3c3f3a, roughness: 0.96 });
+    const wood = new MeshStandardMaterial({ color: 0x5a4632, roughness: 0.85 });
+    const rust = new MeshStandardMaterial({ color: 0x6d4a35, roughness: 0.8, metalness: 0.3 });
+    const room = new Group();
+    room.name = 'FallbackBasement';
+    const W = 9;
+    const D = 7.6;
+    const H = 2.8;
+    const addBox = (
+      parent: Object3D,
+      name: string,
+      size: [number, number, number],
+      pos: [number, number, number],
+      mat: MeshStandardMaterial,
+    ): Mesh => {
+      const mesh = new Mesh(new BoxGeometry(...size), mat);
+      mesh.name = name;
+      mesh.position.set(...pos);
+      mesh.receiveShadow = true;
+      mesh.castShadow = true;
+      parent.add(mesh);
+      return mesh;
+    };
+    addBox(room, 'Floor', [W, 0.1, D], [0, -0.05, 0], concreteDark);
+    addBox(room, 'Ceiling', [W, 0.1, D], [0, H + 0.05, 0], concreteDark);
+    addBox(room, 'Wall_Back', [W, H, 0.12], [0, H / 2, -D / 2 - 0.06], concrete);
+    addBox(room, 'Wall_Front', [W, H, 0.12], [0, H / 2, D / 2 + 0.06], concrete);
+    addBox(room, 'Wall_Left', [0.12, H, D], [-W / 2 - 0.06, H / 2, 0], concrete);
+    addBox(room, 'Wall_Right', [0.12, H, D], [W / 2 + 0.06, H / 2, 0], concrete);
+
+    const table = new Group();
+    table.name = 'Table';
+    addBox(table, 'Table_Top', [TABLE.width, 0.055, TABLE.depth], [TABLE.x, TABLE.topY - 0.0275, TABLE.z], wood);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        addBox(
+          table,
+          `TableLeg_${sx}_${sz}`,
+          [0.055, TABLE.topY - 0.055, 0.055],
+          [TABLE.x + sx * 0.4, (TABLE.topY - 0.055) / 2, TABLE.z + sz * 0.68],
+          rust,
+        );
+      }
+    }
+    room.add(table);
+
+    const cradle = new Group();
+    cradle.name = 'Cradle';
+    const cx = CRADLE.x;
+    const cz = CRADLE.z;
+    const bottomY = CRADLE.bedY - 0.08;
+    addBox(cradle, 'Cradle_Bottom', [0.74, 0.05, 0.88], [cx, bottomY, cz], wood);
+    addBox(cradle, 'Cradle_SideL', [0.045, 0.36, 0.9], [cx - 0.37, bottomY + 0.18, cz], wood);
+    addBox(cradle, 'Cradle_SideR', [0.045, 0.36, 0.9], [cx + 0.37, bottomY + 0.18, cz], wood);
+    addBox(cradle, 'Cradle_Foot', [0.76, 0.4, 0.045], [cx, bottomY + 0.2, cz + 0.45], wood);
+    addBox(cradle, 'Cradle_Head', [0.76, 0.46, 0.045], [cx, bottomY + 0.23, cz - 0.45], wood);
+    addBox(
+      cradle,
+      'Cradle_Blanket',
+      [0.64, 0.04, 0.78],
+      [cx, CRADLE.bedY - 0.02, cz],
+      new MeshStandardMaterial({ color: 0x6d5f55, roughness: 0.98 }),
+    );
+    room.add(cradle);
+
+    addBox(room, 'DoorFrame_L', [0.1, DOOR.height + 0.1, 0.16], [DOOR.hingeX - 0.05, (DOOR.height + 0.1) / 2, DOOR.z], wood);
+    addBox(room, 'DoorFrame_R', [0.1, DOOR.height + 0.1, 0.16], [DOOR.hingeX + DOOR.width + 0.05, (DOOR.height + 0.1) / 2, DOOR.z], wood);
+    addBox(room, 'DoorFrame_T', [DOOR.width + 0.2, 0.1, 0.16], [DOOR.hingeX + DOOR.width / 2, DOOR.height + 0.05, DOOR.z], wood);
+    const doorPivot = new Group();
+    doorPivot.name = 'Door';
+    doorPivot.position.set(DOOR.hingeX, 0, DOOR.z + 0.03);
+    const panel = new Mesh(
+      new BoxGeometry(DOOR.width - 0.03, DOOR.height, 0.05),
+      new MeshStandardMaterial({ color: 0x4e5a52, roughness: 0.85 }),
+    );
+    panel.position.set(DOOR.width / 2, DOOR.height / 2, 0);
+    panel.castShadow = true;
+    panel.receiveShadow = true;
+    doorPivot.add(panel);
+    const handle = new Mesh(new SphereGeometry(0.035, 10, 8), rust);
+    handle.position.set(DOOR.width - 0.13, 1.0, 0.05);
+    doorPivot.add(handle);
+    room.add(doorPivot);
+
+    const bulb = new Mesh(new SphereGeometry(0.05, 16, 12), new MeshStandardMaterial({ color: 0xffe6bd, roughness: 0.3 }));
+    bulb.name = 'Lamp_Bulb';
+    bulb.position.copy(LAMP_POS);
+    room.add(bulb);
+    addBox(
+      room,
+      'Lamp_Cord',
+      [0.012, H - LAMP_POS.y, 0.012],
+      [LAMP_POS.x, (H + LAMP_POS.y) / 2, LAMP_POS.z],
+      new MeshStandardMaterial({ color: 0x1c1c1b, roughness: 0.8 }),
+    );
+
+    addBox(room, 'Shelf', [0.32, 1.8, 2.2], [-4.15, 0.9, -1.9], wood);
+    for (let i = 0; i < 6; i += 1) {
+      const jar = new Mesh(
+        new SphereGeometry(0.07, 10, 8),
+        new MeshStandardMaterial({ color: i % 2 ? 0x5c6c58 : 0x746044, roughness: 0.5 }),
+      );
+      jar.position.set(-3.95, 0.65 + (i % 3) * 0.5, -2.7 + Math.floor(i / 3) * 0.8 + (i % 2) * 0.16);
+      room.add(jar);
+    }
+    addBox(room, 'Pipe_Top', [W, 0.1, 0.1], [0, 2.62, -3.6], rust);
+    addBox(room, 'Pipe_Side', [0.1, H, 0.1], [4.34, H / 2, -2.5], rust);
+    for (let i = 0; i < 7; i += 1) {
+      addBox(room, `Radiator_${i}`, [0.06, 0.55, 0.09], [4.32, 0.55, 0.05 + i * 0.11], rust);
+    }
+    addBox(room, 'Crate', [0.6, 0.62, 0.55], [-2.6, 0.31, 1.85], wood);
+    this.root.add(room);
+    this.findNodes(room);
+  }
+
+  private setupLights(): void {
+    this.hemi = new HemisphereLight(0x55636c, 0x1b1510, 0.42);
+    this.root.add(this.hemi);
+
+    this.fillDir = new DirectionalLight(0x6e86a0, 0.5);
+    this.fillDir.position.set(3.2, 2.6, 3.4);
+    this.fillDir.target.position.set(0, 0.8, -0.3);
+    this.root.add(this.fillDir, this.fillDir.target);
+
+    this.spot = new SpotLight(0xffd3a0, 24, 9, 1.02, 0.72, 1.7);
+    this.spot.position.copy(LAMP_POS).add(new Vector3(0, -0.04, 0));
+    this.spot.target.position.copy(LAMP_FOCUS);
+    this.spot.castShadow = true;
+    this.spot.shadow.mapSize.set(this.shadowMapSize, this.shadowMapSize);
+    this.spot.shadow.camera.near = 0.35;
+    this.spot.shadow.camera.far = 7;
+    this.spot.shadow.bias = -0.0006;
+    this.spot.shadow.normalBias = 0.022;
+    this.spot.shadow.radius = 3;
+    this.root.add(this.spot, this.spot.target);
+
+    this.lampPoint = new PointLight(0xffc98c, 1.8, 4.2, 2);
+    this.lampPoint.position.copy(LAMP_POS).add(new Vector3(0, -0.12, 0));
+    this.root.add(this.lampPoint);
+
+    this.cradleFill = new PointLight(0xff9c62, 2.2, 5.5, 2);
+    this.cradleFill.position.set(-2.4, 1.85, -1.5);
+    this.root.add(this.cradleFill);
+
+    this.doorLight = new PointLight(0xffd9a6, 0, 7, 2);
+    this.doorLight.position.set(DOOR.x, 1.35, DOOR.z + 0.15);
+    this.root.add(this.doorLight);
+
+    this.doorGlow = new Mesh(
+      new PlaneGeometry(DOOR.width, DOOR.height),
+      new MeshBasicMaterial({ color: 0xffe2b4, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }),
+    );
+    this.doorGlow.position.set(DOOR.hingeX + DOOR.width / 2, DOOR.height / 2, DOOR.z - 0.12);
+    this.root.add(this.doorGlow);
+  }
+
+  private setupAtmosphere(): void {
+    const coneGeo = new ConeGeometry(1.05, 2.2, 36, 1, true);
+    this.coneMat = new ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      uniforms: {
+        uColor: { value: new Color(0xffc98e) },
+        uOpacity: { value: 0.16 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldPos;
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec3 vWorldPos;
+        varying vec2 vUv;
+        void main() {
+          float h = clamp((vWorldPos.y - 0.84) / 1.28, 0.0, 1.0);
+          float beam = pow(1.0 - h, 1.6);
+          float edge = 0.75 + 0.25 * sin(vUv.x * 18.8496);
+          gl_FragColor = vec4(uColor, beam * edge * uOpacity);
+        }
+      `,
+    });
+    const cone = new Mesh(coneGeo, this.coneMat);
+    cone.position.set(LAMP_POS.x, LAMP_POS.y - 0.05 - 1.1, LAMP_POS.z);
+    cone.renderOrder = 2;
+    cone.name = 'LampCone';
+    this.root.add(cone);
+
+    const count = 520;
+    const positions = new Float32Array(count * 3);
+    const speeds = new Float32Array(count * 3);
+    let seed = 424242;
+    const rnd = (): number => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+    for (let i = 0; i < count; i += 1) {
+      positions[i * 3] = (rnd() - 0.5) * 8.2;
+      positions[i * 3 + 1] = 0.15 + rnd() * 2.5;
+      positions[i * 3 + 2] = (rnd() - 0.5) * 6.8;
+      speeds[i * 3] = (rnd() - 0.5) * 0.035;
+      speeds[i * 3 + 1] = (rnd() - 0.35) * 0.028;
+      speeds[i * 3 + 2] = (rnd() - 0.5) * 0.035;
+    }
+    this.dustBase = positions.slice();
+    this.dustSpeeds = speeds;
+    const geo = new BufferGeometry();
+    geo.setAttribute('position', new BufferAttribute(positions, 3));
+    const mat = new PointsMaterial({
+      color: 0xffe1b8,
+      size: 0.018,
+      map: makeDustSprite() ?? undefined,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+      blending: AdditiveBlending,
+      sizeAttenuation: true,
+    });
+    this.dust = new Points(geo, mat);
+    this.dust.frustumCulled = false;
+    this.root.add(this.dust);
+  }
+
+  private setupCradleHighlight(): void {
+    const mat = new MeshBasicMaterial({
+      color: 0xffc680,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+    });
+    const ring = new Mesh(new RingGeometry(0.25, 0.52, 44), mat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(CRADLE.x, CRADLE.bedY + 0.25, CRADLE.z);
+    ring.renderOrder = 3;
+    this.root.add(ring);
+    this.cradleHighlight = ring;
+    this.cradleHighlightMat = mat;
+  }
+
+  private setupNotes(): void {
+    const romans = ['I', 'II', 'III'];
+    const positions: Array<{ pos: Vector3; rot: [number, number, number]; glowOffset: [number, number, number] }> = [
+      { pos: new Vector3(-4.125, 1.135, -1.9), rot: [0, Math.PI / 2, 0.04], glowOffset: [0.06, 0.02, 0] },
+      { pos: new Vector3(4.2, 0.958, 0.42), rot: [-Math.PI / 2 + 0.03, 0.1, 0.06], glowOffset: [0, 0.09, 0] },
+      { pos: new Vector3(-2.6, 0.735, 1.72), rot: [-Math.PI / 2 + 0.02, 0.15, 0], glowOffset: [0, 0.1, 0] },
+    ];
+    for (let i = 0; i < 3; i += 1) {
+      const id = `note${i + 1}`;
+      const tex = makeNoteTexture(romans[i]);
+      const mat = new MeshStandardMaterial({
+        map: tex ?? undefined,
+        color: tex ? 0xffffff : 0xd8c8a4,
+        roughness: 0.92,
+        metalness: 0,
+        emissive: new Color(0x6a5430),
+        emissiveIntensity: 0.45,
+        side: DoubleSide,
+      });
+      const mesh = new Mesh(new PlaneGeometry(0.17, 0.235), mat);
+      mesh.name = id;
+      mesh.position.copy(positions[i].pos);
+      mesh.rotation.set(...positions[i].rot);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData.noteId = id;
+      mesh.userData.note = true;
+      this.root.add(mesh);
+
+      const glow = new Sprite(
+        new SpriteMaterial({
+          map: makeRadialTexture('rgba(255,224,160,0.9)', 'rgba(255,200,110,0.3)') ?? undefined,
+          color: 0xffd28a,
+          transparent: true,
+          opacity: 0.55,
+          depthWrite: false,
+          blending: AdditiveBlending,
+        }),
+      );
+      glow.position.copy(positions[i].pos);
+      glow.position.x += positions[i].glowOffset[0];
+      glow.position.y += positions[i].glowOffset[1];
+      glow.position.z += positions[i].glowOffset[2];
+      glow.scale.set(0.42, 0.42, 1);
+      glow.material.opacity = 0.4;
+      this.root.add(glow);
+
+      this.notes.push({ id, mesh, glow, collected: false });
+    }
+  }
+
+  getNoteById(id: string): NoteMarker | null {
+    return this.notes.find((n) => n.id === id) ?? null;
+  }
+
+  markNoteCollected(id: string): void {
+    const note = this.getNoteById(id);
+    if (!note) return;
+    note.collected = true;
+    note.mesh.visible = false;
+    note.glow.visible = false;
+  }
+
+  restoreNotes(): void {
+    for (const note of this.notes) {
+      note.collected = false;
+      note.mesh.visible = true;
+      note.glow.visible = true;
+    }
+  }
+
+  pickNote(raycaster: Raycaster): NoteMarker | null {
+    const meshes = this.notes.filter((n) => !n.collected).map((n) => n.mesh);
+    const hits = raycaster.intersectObjects(meshes, false);
+    if (hits.length === 0) return null;
+    const id = hits[0].object.userData.noteId as string | undefined;
+    return id ? this.getNoteById(id) : null;
+  }
+
+  get hasLampNode(): boolean {
+    return this.lampBulb !== null;
+  }
+
+  get hasDoorNode(): boolean {
+    return this.doorNode !== null;
+  }
+
+  get lampWorldPosition(): Vector3 {
+    if (this.lampBulb) return this.lampBulb.getWorldPosition(new Vector3());
+    return LAMP_POS.clone();
+  }
+
+  // ───────────── runtime controls ─────────────
+
+  setLampLevel(level: number): void {
+    this.lampLevel = Math.max(0, Math.min(1.2, level));
+  }
+
+  flickerBurst(seconds = 1.1): void {
+    this.burst = Math.max(this.burst, seconds);
+  }
+
+  setDoorTarget(open: boolean): void {
+    this.doorOpenTarget = open ? 1 : 0;
+  }
+
+  setCradleHighlight(visible: boolean): void {
+    this.cradleHighlightVisible = visible;
+  }
+
+  setShadowsEnabled(enabled: boolean): void {
+    this.shadowsEnabled = enabled;
+    if (this.spot) this.spot.castShadow = enabled;
+  }
+
+  setQuality(high: boolean): void {
+    this.highQuality = high;
+    this.setShadowsEnabled(high);
+    const size = high ? 2048 : 1024;
+    if (this.spot && size !== this.shadowMapSize) {
+      this.shadowMapSize = size;
+      this.spot.shadow.mapSize.set(size, size);
+      if (this.spot.shadow.map) {
+        this.spot.shadow.map.dispose();
+        this.spot.shadow.map = null;
+      }
+    }
+    if (this.dust) this.dust.visible = high;
+  }
+
+  update(dt: number, elapsed: number): void {
+    const step = Math.max(0, Math.min(dt, 0.1));
+    this.burst = Math.max(0, this.burst - step);
+
+    const n1 = Math.sin(elapsed * 8.3) * 0.045 + Math.sin(elapsed * 21.7 + 1.3) * 0.02 + Math.sin(elapsed * 1.7) * 0.035;
+    let dropout = 1;
+    const slow = Math.sin(elapsed * 0.61 + 0.7) * Math.sin(elapsed * 2.17);
+    if (slow > 0.78) dropout = 0.74 + 0.2 * Math.sin(elapsed * 39);
+    if (this.burst > 0) {
+      const b = Math.sin(elapsed * 63) * Math.sin(elapsed * 27.3 + 0.4);
+      dropout = Math.min(dropout, 0.5 + 0.42 * (b * 0.5 + 0.5));
+    }
+    this.flickerValue = Math.max(0, Math.min(1.2, (1 + n1) * dropout));
+
+    const effective = this.lampLevel * this.flickerValue;
+    if (this.spot) this.spot.intensity = 24 * effective;
+    if (this.lampPoint) this.lampPoint.intensity = 1.8 * effective;
+    if (this.hemi) this.hemi.intensity = 0.3 + 0.12 * effective;
+    if (this.fillDir) this.fillDir.intensity = 0.38 + 0.1 * effective;
+    if (this.cradleFill) {
+      const pulse = this.cradleHighlightVisible ? 1.25 + 0.35 * Math.sin(elapsed * 4.5) : 1;
+      this.cradleFill.intensity = (this.cradleHighlightVisible ? 5.5 : 2.2) * pulse;
+    }
+    for (const entry of this.bulbMaterials) {
+      entry.mat.emissiveIntensity = entry.baseIntensity * effective;
+    }
+    if (this.coneMat) this.coneMat.uniforms.uOpacity.value = 0.095 * effective;
+    if (this.cradleHighlightMat) {
+      this.cradleHighlightMat.opacity = this.cradleHighlightVisible ? 0.26 + 0.12 * Math.sin(elapsed * 4.5) : 0;
+    }
+    if (this.cradleHighlight) this.cradleHighlight.visible = this.cradleHighlightVisible;
+
+    if (this.dust) {
+      const pos = this.dust.geometry.getAttribute('position') as BufferAttribute;
+      const arr = pos.array as Float32Array;
+      const base = this.dustBase!;
+      const speeds = this.dustSpeeds!;
+      const count = arr.length / 3;
+      for (let i = 0; i < count; i += 1) {
+        const k = i * 3;
+        arr[k] = base[k] + Math.sin(elapsed * 0.17 + i * 1.31) * 0.22 + speeds[k] * elapsed;
+        arr[k + 1] = 0.15 + ((((base[k + 1] - 0.15 + speeds[k + 1] * elapsed) % 2.5) + 2.5) % 2.5);
+        arr[k + 2] = base[k + 2] + Math.cos(elapsed * 0.13 + i * 0.77) * 0.2 + speeds[k + 2] * elapsed;
+      }
+      pos.needsUpdate = true;
+    }
+
+    if (Math.abs(this.doorOpenProgress - this.doorOpenTarget) > 0.0005) {
+      const k = 1 - Math.exp(-step * 1.25);
+      this.doorOpenProgress += (this.doorOpenTarget - this.doorOpenProgress) * k;
+    }
+    const eased = this.doorOpenProgress * this.doorOpenProgress * (3 - 2 * this.doorOpenProgress);
+    if (this.doorNode) this.doorNode.rotation.y = this.doorBaseRotationY + DOOR.openingAngle * eased;
+    if (this.doorLight) this.doorLight.intensity = 18 * eased;
+    if (this.doorGlow) (this.doorGlow.material as MeshBasicMaterial).opacity = 0.92 * Math.min(1, eased * 1.4);
+
+    for (let i = 0; i < this.notes.length; i += 1) {
+      const note = this.notes[i];
+      if (note.collected) continue;
+      const pulse = 0.34 + 0.14 * Math.sin(elapsed * 2.4 + i * 1.7);
+      (note.glow.material as SpriteMaterial).opacity = pulse;
+      const s = 0.38 + 0.04 * Math.sin(elapsed * 2.0 + i);
+      note.glow.scale.set(s, s, 1);
+    }
+  }
+
+  getDebugState(): {
+    usingFallback: boolean;
+    hasLampNode: boolean;
+    hasDoorNode: boolean;
+    lampLevel: number;
+    flicker: number;
+    doorProgress: number;
+    notes: string[];
+    room: typeof ROOM;
+  } {
+    return {
+      usingFallback: this.usingFallback,
+      hasLampNode: this.hasLampNode,
+      hasDoorNode: this.hasDoorNode,
+      lampLevel: this.lampLevel,
+      flicker: this.flickerValue,
+      doorProgress: this.doorOpenProgress,
+      notes: this.notes.map((n) => n.id),
+      room: ROOM,
+    };
+  }
+}
