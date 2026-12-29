@@ -1,0 +1,2 @@
+HIGH-LIFT-CANCEL {"beforeTrust":40,"beforeReaction":"blink","afterTrust":40,"afterReaction":"blink","grab":null,"carried":false,"pos":[0.0006177754724102733,0.852,-0.5518543838957318]}
+CRADLE-CANCEL {"beforeTrust":40,"beforeReaction":"surprise","beforePos":[-2.564449351203953,0.7140065217713012,-2.338021791459029],"afterTrust":44,"afterReaction":null,"grab":null,"carried":false,"inCradle":true,"completed":["cradle"],"pos":[-2.9,0.642,-2.4],"trust2":44}
