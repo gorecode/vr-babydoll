@@ -79,10 +79,10 @@ const CINEMATIC_SHADER = {
   uniforms: {
     tDiffuse: { value: null as unknown },
     uTime: { value: 0 },
-    uGrain: { value: 0.045 },
-    uVignette: { value: 0.5 },
-    uSaturation: { value: 0.98 },
-    uAberration: { value: 0.0016 },
+    uGrain: { value: 0.032 },
+    uVignette: { value: 0.34 },
+    uSaturation: { value: 1.02 },
+    uAberration: { value: 0.0012 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -162,6 +162,7 @@ export class Game {
   private pitch: number = SPAWN.pitch;
   private readonly keys = new Set<string>();
   private bobTime = 0;
+  private bobAmp = 0;
   private visualTime = 0;
   private elapsedRun = 0;
 
@@ -268,7 +269,7 @@ export class Game {
     this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.composer.setSize(window.innerWidth, window.innerHeight);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new Vector2(window.innerWidth, window.innerHeight), 0.22, 0.55, 0.88);
+    this.bloom = new UnrealBloomPass(new Vector2(window.innerWidth, window.innerHeight), 0.16, 0.5, 0.95);
     this.composer.addPass(this.bloom);
     this.cinematic = new ShaderPass(CINEMATIC_SHADER as never);
     this.composer.addPass(this.cinematic);
@@ -380,8 +381,10 @@ export class Game {
     this.renderer.shadowMap.enabled = high;
     this.renderer.shadowMap.needsUpdate = true;
     this.bloom.enabled = high;
-    this.bloom.strength = 0.22;
-    this.cinematic.uniforms.uGrain.value = high ? 0.045 : 0.03;
+    this.bloom.strength = 0.16;
+    this.bloom.radius = 0.5;
+    this.bloom.threshold = 0.95;
+    this.cinematic.uniforms.uGrain.value = high ? 0.032 : 0.022;
     this.basement.setQuality(high);
     this.hud.setQuality(this.quality);
   }
@@ -444,6 +447,8 @@ export class Game {
     this.shakeTime = 0;
     this.shakeDuration = 0;
     this.elapsedRun = 0;
+    this.bobAmp = 0;
+    this.bobTime = 0;
     this.keys.clear();
     this.looking = false;
     this.activeHand = 'R';
@@ -968,25 +973,30 @@ export class Game {
     this.playerPos.z = resolved.z;
 
     const moving = forward !== 0 || strafe !== 0;
+    this.bobAmp = approach(this.bobAmp, moving ? 1 : 0, 7, dt);
     if (moving) this.bobTime += dt * 7.2;
-    const bob = moving ? Math.sin(this.bobTime) * 0.014 : 0;
+    const bob = Math.sin(this.bobTime) * 0.014 * this.bobAmp;
+    // Very quiet idle breathing/sway: keeps the camera alive without fighting the aim.
+    const breathe = Math.sin(this.visualTime * 1.45) * 0.0042 + Math.sin(this.visualTime * 0.63 + 1.1) * 0.0018;
+    const sway = Math.sin(this.visualTime * 0.77) * 0.0032;
     this.playerRig.position.set(this.playerPos.x, 0, this.playerPos.z);
-    this.camera.position.set(0, SPAWN.eyeHeight + bob, 0);
+    this.camera.position.set(sway, SPAWN.eyeHeight + bob + breathe, 0);
     this.camera.quaternion.setFromEuler(this._e1.set(this.pitch, this.yaw, 0, 'YXZ'));
   }
 
   private setupTitleCamera(): void {
     this.playerRig.position.set(0, 0, 0);
-    this.camera.fov = 58;
+    this.camera.fov = 52;
     this.camera.updateProjectionMatrix();
   }
 
   private updateTitleCamera(t: number): void {
-    const x = 0.68 + Math.sin(t * 0.085) * 0.1;
-    const z = 1.62 + Math.cos(t * 0.06) * 0.05;
-    const y = 1.33 + Math.sin(t * 0.12) * 0.025;
+    const x = 0.78 + Math.sin(t * 0.085) * 0.04;
+    const z = 0.96 + Math.cos(t * 0.06) * 0.03;
+    const y = 1.35 + Math.sin(t * 0.12) * 0.018;
     this.camera.position.set(x, y, z);
-    this.camera.lookAt(-1.08, 0.96, -0.42);
+    // Frame Pups in the right half of the poster, clear of the title copy.
+    this.camera.lookAt(-0.5, 1.03, -0.38);
   }
 
   private cameraWorldPos(out = new Vector3()): Vector3 {
@@ -1296,12 +1306,27 @@ export class Game {
       const headAnchor = this.pups.getAnchor('head');
       const head = headAnchor ? headAnchor.currentWorld : this.pups.root.position;
       const sideSign = supportSide === 'R' ? 1 : -1;
-      const cradleForward = camRight.clone().multiplyScalar(sideSign * 0.92).addScaledVector(camUp, 0.12).addScaledVector(camDir, -0.12).normalize();
-      // palm up under the head; fingers come from the outside toward the head
+      // Support hand cups the back/side of the head from below and slightly in
+      // front of the head silhouette, so the palm and spread fingers read clearly.
       const supportWrist = this.handTargetPos[supportSide];
-      supportWrist.copy(head).addScaledVector(cradleForward, -0.135).addScaledVector(camUp, -0.035).addScaledVector(camDir, -0.025);
-      orientHand(support, cradleForward, camUp.clone().multiplyScalar(-0.85).addScaledVector(camDir, 0.25), this.handTargetQuat[supportSide]);
-      this.applyHandRig(support, supportSide, dt, supportWrist, this.handTargetQuat[supportSide], 0.3, 1.0, 16);
+      const fingerDir = camRight
+        .clone()
+        .multiplyScalar(-sideSign * 0.86)
+        .addScaledVector(camUp, 0.05)
+        .addScaledVector(camDir, -0.26)
+        .normalize();
+      supportWrist
+        .copy(head)
+        .addScaledVector(fingerDir, -0.165)
+        .addScaledVector(camUp, -0.075)
+        .addScaledVector(camDir, -0.005);
+      const backOfHand = camUp
+        .clone()
+        .multiplyScalar(0.55)
+        .addScaledVector(camRight, sideSign * 0.3)
+        .addScaledVector(camDir, -0.75);
+      orientHand(support, fingerDir, backOfHand, this.handTargetQuat[supportSide]);
+      this.applyHandRig(support, supportSide, dt, supportWrist, this.handTargetQuat[supportSide], 0.32, 1.15, 16);
     } else {
       const sideSign = supportSide === 'R' ? 1 : -1;
       const restWrist = this.handTargetPos[supportSide];
@@ -1336,6 +1361,11 @@ export class Game {
     const forward = camDir.clone();
     // pull the wrist back along the view ray so curled fingers wrap around the grabbed point
     wrist.copy(target).addScaledVector(forward, -0.095).addScaledVector(camRight, 0.03).addScaledVector(camUp, -0.025);
+    if (g.mode === 'body') {
+      // Hold the torso from its lower/outer side so the carrying hand never crosses the face.
+      const activeSign = this.activeHand === 'R' ? 1 : -1;
+      wrist.addScaledVector(camRight, activeSign * 0.04).addScaledVector(camUp, -0.03);
+    }
     if (g.mode === 'limb') {
       // follow the actual limb tip instead of the cursor when IK clamps the reach
       const anchor = this.pups.getAnchor(g.anchorId);
@@ -1353,17 +1383,27 @@ export class Game {
       const headAnchor = this.pups.getAnchor('head');
       const head = headAnchor ? headAnchor.currentWorld : this.pups.root.position;
       const sideSign = supportSide === 'R' ? 1 : -1;
-      const cradleForward = camRight.clone().multiplyScalar(sideSign * 0.88).addScaledVector(camUp, 0.1).addScaledVector(camDir, -0.28).normalize();
-      // palm up under the head, with the hand peeking out on the camera side so it reads as support
       const supportWrist = this.handTargetPos[supportSide];
+      const fingerDir = camRight
+        .clone()
+        .multiplyScalar(-sideSign * 0.86)
+        .addScaledVector(camUp, 0.05)
+        .addScaledVector(camDir, -0.26)
+        .normalize();
+      // Cradle from below/outside: palm faces the head, fingers run under the
+      // skull and stay visible below its silhouette instead of covering the face.
       supportWrist
         .copy(head)
-        .addScaledVector(cradleForward, -0.125)
-        .addScaledVector(camRight, sideSign * 0.055)
-        .addScaledVector(camUp, 0.02)
-        .addScaledVector(camDir, -0.07);
-      orientHand(support, cradleForward, camUp.clone().multiplyScalar(-0.8).addScaledVector(camDir, 0.35), this.handTargetQuat[supportSide]);
-      this.applyHandRig(support, supportSide, dt, supportWrist, this.handTargetQuat[supportSide], 0.3, 1.0, 18);
+        .addScaledVector(fingerDir, -0.165)
+        .addScaledVector(camUp, -0.075)
+        .addScaledVector(camDir, -0.005);
+      const backOfHand = camUp
+        .clone()
+        .multiplyScalar(0.55)
+        .addScaledVector(camRight, sideSign * 0.3)
+        .addScaledVector(camDir, -0.75);
+      orientHand(support, fingerDir, backOfHand, this.handTargetQuat[supportSide]);
+      this.applyHandRig(support, supportSide, dt, supportWrist, this.handTargetQuat[supportSide], 0.32, 1.15, 18);
     } else {
       // rest near the baby as if ready to help
       const sideSign = supportSide === 'R' ? 1 : -1;
@@ -1445,7 +1485,8 @@ export class Game {
               this.endingCountdown = Math.max(0, this.endingCountdown - dt);
             }
             const t = this.endingCountdown !== null ? 1 - MathUtils.clamp(this.endingCountdown / 5.2, 0, 1) : 1;
-            this.basement.setLampLevel(MathUtils.lerp(0.52, 0.08, t));
+            const dim = t * t * (3 - 2 * t);
+            this.basement.setLampLevel(MathUtils.lerp(1.0, 0.1, dim));
           } else {
             this.basement.setLampLevel(this.lampOverride ?? 1);
           }
