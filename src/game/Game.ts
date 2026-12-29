@@ -198,7 +198,7 @@ export class Game {
   private shakeIntensity = 0;
 
   // ending
-  private endingAt: number | null = null;
+  private endingCountdown: number | null = null;
   private endingShown = false;
   private endingSummary: { variant: 'warm' | 'bitter'; trust: number; notesRead: number; notesTotal: number; elapsedSeconds: number } | null = null;
 
@@ -309,6 +309,8 @@ export class Game {
     await this.pups.load(`${import.meta.env.BASE_URL}models/pups.glb`);
     this.hud.setBoot(0.86, 'Укладываем Пупса на стол…');
     this.pups.setCamera(this.camera);
+    // Re-apply quality now that the basement lights, dust and shadows exist.
+    this.applyQuality();
     this.hud.setBoot(0.95, 'Последний штрих — пыль в луче света…');
 
     // VR capability probe
@@ -431,7 +433,7 @@ export class Game {
     this.basement.setLampLevel(1);
     this.basement.setCradleHighlight(false);
     this.lampOverride = null;
-    this.endingAt = null;
+    this.endingCountdown = null;
     this.endingShown = false;
     this.endingSummary = null;
     this.grab = null;
@@ -483,7 +485,8 @@ export class Game {
   private openPause(): void {
     if (this.phase !== 'playing') return;
     if (this.hud.isEndingOpen || this.hud.isNoteOpen || this.hud.isHelpOpen) return;
-    if (this.grab) this.endActiveGrab();
+    // Opening the menu mid-carry lowers the doll gently instead of dropping it.
+    if (this.grab) this.cancelGrabSafely();
     this.keys.clear();
     this.looking = false;
     this.hud.openPause();
@@ -528,7 +531,7 @@ export class Game {
 
   private nearestNote(): NoteMarker | null {
     let best: NoteMarker | null = null;
-    let bestD = 2.25;
+    let bestD = 1.7;
     const px = this.xrActive ? this.playerRig.position.x : this.playerPos.x;
     const pz = this.xrActive ? this.playerRig.position.z : this.playerPos.z;
     for (const n of this.basement.notes) {
@@ -558,9 +561,6 @@ export class Game {
     this.basement.setCradleHighlight(true);
     this.basement.flickerBurst(0.35);
     audio.playSfx('grab', { volume: 0.6 });
-    if (wasInCradle && this.endingAt !== null) {
-      this.endingAt = null;
-    }
     this.processProgressEvents();
   }
 
@@ -660,7 +660,7 @@ export class Game {
     audio.playSfx('success', { volume: 0.5 });
     audio.startMusicBox();
     audio.stopHeartbeat();
-    this.endingAt = this.visualTime + 5.2;
+    this.endingCountdown = 5.2;
     this.endingShown = false;
   }
 
@@ -669,7 +669,8 @@ export class Game {
   private onBlur(): void {
     this.keys.clear();
     this.looking = false;
-    if (this.grab) this.endActiveGrab();
+    // Losing focus mid-carry must not count as a drop: lower Pups gently instead.
+    if (this.grab) this.cancelGrabSafely();
   }
 
   private onPointerMove(e: PointerEvent): void {
@@ -771,6 +772,10 @@ export class Game {
         break;
       case 'KeyH':
       case 'F1':
+        if (this.grab) {
+          this.hud.toast('Сначала отпусти Пупса — или нажми Esc, чтобы бережно опустить его', 'info', 2400);
+          break;
+        }
         this.hud.openHelp();
         this.keys.clear();
         break;
@@ -848,6 +853,20 @@ export class Game {
     this.grab = null;
     this.pups.endGrab();
     this.hasPrevGesturePoint = false;
+    audio.playSfx('release', { volume: 0.35 });
+    this.processProgressEvents();
+  }
+
+  /** Abort an active grab without a drop: used for pause, focus loss and XR exit. */
+  private cancelGrabSafely(): void {
+    if (!this.grab) {
+      this.pups.gentlePutDown();
+      return;
+    }
+    this.grab = null;
+    this.pups.gentlePutDown();
+    this.hasPrevGesturePoint = false;
+    this.basement.setCradleHighlight(false);
     audio.playSfx('release', { volume: 0.35 });
     this.processProgressEvents();
   }
@@ -1030,8 +1049,9 @@ export class Game {
     const grabPick = this.pups.pick(ray, true);
     const babyDist = this.cameraWorldPos(this._v2).distanceTo(this.pups.root.position);
     const inReach = babyDist < 2.55 || this.pups.isCarried;
-    const hoverPick = anchorPick && inReach ? anchorPick : null;
-    const hoverNote = noteHit && this.cameraWorldPos(this._v2).distanceTo(noteHit.mesh.position) < 3.6 ? noteHit : null;
+    const asleep = this.progress.asleep;
+    const hoverPick = !asleep && anchorPick && inReach ? anchorPick : null;
+    const hoverNote = !asleep && noteHit && this.cameraWorldPos(this._v2).distanceTo(noteHit.mesh.position) < 3.6 ? noteHit : null;
 
     this.hoverAnchor = hoverPick?.anchor ?? null;
     this.hoverPickDistance = hoverPick?.distance ?? 0;
@@ -1072,10 +1092,10 @@ export class Game {
         this.progress.touch(dt);
         if (gestureAnchor.tickleZone) {
           if (this.pups.isInCradle) {
-            const soothing = this.gestureSpeed > 0.04 && this.gestureSpeed < 2.2 ? MathUtils.clamp(this.gestureSpeed / 0.45, 0, 1) : 0;
+            const soothing = this.gestureSpeed > 0.04 ? MathUtils.clamp(this.gestureSpeed / 0.45, 0, 1) : 0;
             this.progress.lullaby(dt, soothing);
           } else {
-            const intensity = this.gestureSpeed > 0.05 && this.gestureSpeed < 1.8 ? MathUtils.clamp(this.gestureSpeed / 0.5, 0, 1) : 0;
+            const intensity = this.gestureSpeed > 0.05 ? MathUtils.clamp(this.gestureSpeed / 0.5, 0, 1) : 0;
             this.progress.tickle(dt, intensity);
           }
         } else {
@@ -1122,6 +1142,10 @@ export class Game {
         this.hud.setPrompt('[E] — прочитать записку', 'active');
         return;
       }
+    }
+    if (this.pups.isInCradle && !hover) {
+      this.hud.setPrompt('Води рукой по голове или животику Пупса, чтобы убаюкать', 'idle');
+      return;
     }
     const near = this.nearestNote();
     if (!hover && near) {
@@ -1329,10 +1353,16 @@ export class Game {
       const headAnchor = this.pups.getAnchor('head');
       const head = headAnchor ? headAnchor.currentWorld : this.pups.root.position;
       const sideSign = supportSide === 'R' ? 1 : -1;
-      const cradleForward = camRight.clone().multiplyScalar(sideSign * 0.92).addScaledVector(camUp, 0.12).addScaledVector(camDir, -0.12).normalize();
+      const cradleForward = camRight.clone().multiplyScalar(sideSign * 0.88).addScaledVector(camUp, 0.1).addScaledVector(camDir, -0.28).normalize();
+      // palm up under the head, with the hand peeking out on the camera side so it reads as support
       const supportWrist = this.handTargetPos[supportSide];
-      supportWrist.copy(head).addScaledVector(cradleForward, -0.135).addScaledVector(camUp, -0.035).addScaledVector(camDir, -0.025);
-      orientHand(support, cradleForward, camUp.clone().multiplyScalar(-0.85).addScaledVector(camDir, 0.25), this.handTargetQuat[supportSide]);
+      supportWrist
+        .copy(head)
+        .addScaledVector(cradleForward, -0.125)
+        .addScaledVector(camRight, sideSign * 0.055)
+        .addScaledVector(camUp, 0.02)
+        .addScaledVector(camDir, -0.07);
+      orientHand(support, cradleForward, camUp.clone().multiplyScalar(-0.8).addScaledVector(camDir, 0.35), this.handTargetQuat[supportSide]);
       this.applyHandRig(support, supportSide, dt, supportWrist, this.handTargetQuat[supportSide], 0.3, 1.0, 18);
     } else {
       // rest near the baby as if ready to help
@@ -1402,19 +1432,33 @@ export class Game {
     if (!frozen) {
       if (this.phase === 'playing') {
         const activePlay = !this.hud.isPaused && !this.hud.isModalOpen;
-        if (activePlay && !this.progress.asleep) this.elapsedRun += dt;
+        if (activePlay) {
+          this.progress.update(dt);
+          if (!this.progress.asleep) this.elapsedRun += dt;
+        }
         this.pups.update(dt);
         if (!this.xrActive) this.basement.setCradleHighlight(this.pups.isCarried);
-        // lamp dimming during the sleep transition
-        if (this.progress.asleep) {
-          const t = this.endingAt !== null ? 1 - MathUtils.clamp((this.endingAt - this.visualTime) / 5.2, 0, 1) : 1;
-          this.basement.setLampLevel(MathUtils.lerp(0.52, 0.08, t));
-        } else if (this.phase === 'playing') {
-          this.basement.setLampLevel(this.lampOverride ?? 1);
-        }
-        // ending overlay
-        if (this.progress.asleep && !this.endingShown && this.endingAt !== null && this.visualTime >= this.endingAt && !this.xrActive) {
-          this.showEnding();
+        // Lamp dimming and the ending transition only advance while the game is live.
+        if (activePlay) {
+          if (this.progress.asleep) {
+            if (this.endingCountdown !== null) {
+              this.endingCountdown = Math.max(0, this.endingCountdown - dt);
+            }
+            const t = this.endingCountdown !== null ? 1 - MathUtils.clamp(this.endingCountdown / 5.2, 0, 1) : 1;
+            this.basement.setLampLevel(MathUtils.lerp(0.52, 0.08, t));
+          } else {
+            this.basement.setLampLevel(this.lampOverride ?? 1);
+          }
+          // ending overlay
+          if (
+            this.progress.asleep &&
+            !this.endingShown &&
+            this.endingCountdown !== null &&
+            this.endingCountdown <= 0 &&
+            !this.xrActive
+          ) {
+            this.showEnding();
+          }
         }
       } else if (this.phase === 'title') {
         this.pups.update(dt);
@@ -1474,7 +1518,14 @@ export class Game {
       // In XR there is no DOM prompt, but keep it consistent for when the headset is removed.
       if (this.xrActive) this.updatePrompt(null, null, true);
     }
-    if (this.phase === 'playing' && this.xrActive && this.progress.asleep && !this.endingShown && this.endingAt !== null && this.visualTime >= this.endingAt) {
+    if (
+      this.phase === 'playing' &&
+      this.xrActive &&
+      this.progress.asleep &&
+      !this.endingShown &&
+      this.endingCountdown !== null &&
+      this.endingCountdown <= 0
+    ) {
       this.showEnding();
     }
   }
@@ -1594,6 +1645,7 @@ export class Game {
   }
 
   private onXREnd(): void {
+    if (this.grab) this.cancelGrabSafely();
     this.xrActive = false;
     document.body.classList.remove('xr-active');
     this.hud.setXRActive(false);
@@ -1616,10 +1668,12 @@ export class Game {
       this.camera.quaternion.setFromEuler(this._e1.set(this.pitch, this.yaw, 0, 'YXZ'));
       this.camera.fov = 64;
       this.camera.updateProjectionMatrix();
+      this.resizeDesktop();
       this.hud.enterGame(this.canVR);
       if (this.progress.asleep && !this.endingShown) this.showEnding();
     } else if (this.phase === 'title') {
       this.setupTitleCamera();
+      this.resizeDesktop();
       this.hud.showTitle(this.canVR);
     }
     this.xrSaved = null;
@@ -1815,10 +1869,10 @@ export class Game {
       this.progress.touch(dt);
       if (anchor.tickleZone) {
         if (this.pups.isInCradle) {
-          const soothing = speed > 0.04 && speed < 2.2 ? MathUtils.clamp(speed / 0.45, 0, 1) : 0;
+          const soothing = speed > 0.04 ? MathUtils.clamp(speed / 0.45, 0, 1) : 0;
           this.progress.lullaby(dt, soothing);
         } else {
-          const intensity = speed > 0.05 && speed < 1.8 ? MathUtils.clamp(speed / 0.5, 0, 1) : 0;
+          const intensity = speed > 0.05 ? MathUtils.clamp(speed / 0.5, 0, 1) : 0;
           this.progress.tickle(dt, intensity);
         }
       } else if (this.pups.isInCradle) {
@@ -1837,6 +1891,8 @@ export class Game {
   private onXRSelectStart(index: number): void {
     const xr = this.xr;
     if (!xr || this.phase !== 'playing' || this.progress.asleep) return;
+    // Only one hand can own a grab at a time; ignore the second trigger until release.
+    if (xr.selecting !== null) return;
     void this.unlockAudio();
     xr.selecting = index;
     xr.connected[index] = true;
@@ -1893,13 +1949,12 @@ export class Game {
     xr.handSpeed = 0;
   }
 
-  private onXRSelectEnd(_index: number): void {
+  private onXRSelectEnd(index: number): void {
     const xr = this.xr;
     if (!xr) return;
-    if (xr.selecting !== null) {
-      xr.selecting = null;
-      if (this.grab) this.endActiveGrab();
-    }
+    if (xr.selecting !== index) return;
+    xr.selecting = null;
+    if (this.grab) this.endActiveGrab();
   }
 
   // ─────────────────────────── debug API ───────────────────────────
@@ -1979,16 +2034,20 @@ export class Game {
 
   // ─────────────────────────── misc ───────────────────────────
 
-  private onResize(): void {
-    if (this.renderer.xr.isPresenting) return;
+  private resizeDesktop(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    this.camera.aspect = w / h;
+    this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
     this.bloom.setSize(w, h);
     void HOME_TRANSFORM;
+  }
+
+  private onResize(): void {
+    if (this.renderer.xr.isPresenting) return;
+    this.resizeDesktop();
   }
 
   get vrSupported(): boolean {

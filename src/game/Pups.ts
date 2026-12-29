@@ -526,10 +526,53 @@ export class Pups {
       this.bodyCarry = null;
       this.carried = false;
       this.falling = false;
+      this.clearPose();
+      this.headEuler.set(0, 0, 0);
+      this.headEulerTarget.set(0, 0, 0);
       this.setStateBase('sleep');
     } else {
       this.setStateBase('idle');
     }
+  }
+
+  /**
+   * Cancel an active grab without punishing the player: a carried doll is
+   * lowered gently onto the cradle/table/floor instead of being dropped.
+   * Bent limb and head poses are preserved for non-body grabs.
+   */
+  gentlePutDown(): void {
+    const wasCarried = this.carried;
+    this.grab = null;
+    this.bodyCarry = null;
+    if (!wasCarried) return;
+    this.carried = false;
+    this.falling = false;
+    this.fallVelocity = 0;
+    const target = this.desiredRootPos;
+    if (overCradle(target.x, target.z, 0.1)) {
+      this.inCradle = true;
+      this.clearPose();
+      this.desiredRootPos.copy(CRADLE_POSITION);
+      this.desiredRootQuat.setFromEuler(this._e1.set(0, CRADLE.yaw, 0, 'YXZ'));
+      if (this.root.position.distanceTo(CRADLE_POSITION) > 0.75) {
+        this.root.position.copy(CRADLE_POSITION);
+        this.root.quaternion.copy(this.desiredRootQuat);
+      }
+      this.callbacks?.onBodyRelease(true, 0);
+      return;
+    }
+    this.inCradle = false;
+    this.clearPose();
+    const sx = clamp(target.x, ROOM.minX + 0.26, ROOM.maxX - 0.26);
+    const sz = clamp(target.z, ROOM.minZ + 0.24, ROOM.maxZ - 0.24);
+    const restY = surfaceHeightAt(sx, sz) + DOLL_SURFACE_OFFSET;
+    this.root.position.set(sx, restY, sz);
+    this.root.quaternion.identity();
+    this.desiredRootPos.copy(this.root.position);
+    this.desiredRootQuat.identity();
+    this.root.updateMatrixWorld(true);
+    this.updateAnchorPositions();
+    this.callbacks?.onBodyRelease(false, 0);
   }
 
   // ─────────────────────────── picking ───────────────────────────
@@ -543,18 +586,20 @@ export class Pups {
       if (forGrab && anchor.kind === 'limb' && !this.limbs.has(anchor.limb!)) continue;
       const r = anchor.radius;
       const oc = this._v1.copy(ray.origin).sub(anchor.currentWorld);
-      const b = oc.dot(ray.direction);
+      const b = oc.dot(ray.direction); // negative when the centre is in front of the ray
       const c = oc.lengthSq() - r * r;
-      const disc = b * b - c;
-      if (disc < 0) continue;
-      const sq = Math.sqrt(disc);
-      let t = -b - sq;
-      if (t < 0) t = -b + sq;
-      if (t < 0) {
-        if (c <= 0) t = 0; // ray origin inside the sphere
-        else continue;
-      }
-      const score = t - anchor.priority;
+      const tCentre = -b;
+      if (tCentre < 0 && c > 0) continue; // sphere is entirely behind the ray
+      // Discriminant b² − c = r² − perp². Using the perpendicular offset makes
+      // overlapping hit spheres (torso vs. head) resolve by where the ray points.
+      const halfChordSq = b * b - c;
+      if (halfChordSq < 0) continue;
+      const halfChord = Math.sqrt(halfChordSq);
+      const perp = Math.sqrt(Math.max(0, r * r - halfChordSq));
+      let t = tCentre - halfChord;
+      if (t < 0) t = c <= 0 ? 0 : tCentre;
+      // Prefer anchors the ray points at directly, then the closer one, then priority.
+      const score = (perp / r) * 0.5 + t * 0.04 - anchor.priority;
       if (score < bestScore) {
         bestScore = score;
         best = {
@@ -745,7 +790,7 @@ export class Pups {
       const placeX = this.desiredRootPos.x;
       const placeZ = this.desiredRootPos.z;
       const heightAbove = rootPos.y - (surfaceHeightAt(rootPos.x, rootPos.z) + DOLL_SURFACE_OFFSET);
-      if (overCradle(placeX, placeZ, 0.03)) {
+      if (overCradle(placeX, placeZ, 0.1)) {
         this.inCradle = true;
         this.clearPose();
         this.desiredRootPos.copy(CRADLE_POSITION);

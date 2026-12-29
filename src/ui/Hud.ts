@@ -1,4 +1,4 @@
-import { EndingVariant, GameProgress, NoteDef, NOTES, OBJECTIVES, ProgressSnapshot } from '../game/logic';
+import { EndingVariant, NoteDef, NOTES, OBJECTIVES, ProgressSnapshot } from '../game/logic';
 
 export type ToastTone = 'good' | 'bad' | 'info';
 export type QualityMode = 'high' | 'low';
@@ -39,7 +39,7 @@ function byId<T extends HTMLElement>(id: string): T {
 const TRUST_MOODS: Array<[number, string]> = [
   [25, 'испуган и плачет'],
   [45, 'насторожен'],
-  [64, 'привыкает к рукам'],
+  [62, 'привыкает к рукам'],
   [100, 'доверяет тебе'],
 ];
 
@@ -112,6 +112,7 @@ export class Hud {
   private lastTrust = -1;
   private lastTrustTone = '';
   private lastObjective = -1;
+  private lastAsleep: boolean | null = null;
   private noteOpen = false;
   private helpOpen = false;
   private pauseOpen = false;
@@ -185,6 +186,7 @@ export class Hud {
     document.body.classList.add('is-playing');
     this.lastPrompt = '';
     this.lastObjective = -1;
+    this.lastAsleep = null;
     this.lastTrust = -1;
   }
 
@@ -274,9 +276,10 @@ export class Hud {
   // ───────────── HUD updates ─────────────
 
   update(state: ProgressSnapshot): void {
-    const objectiveChanged = state.objectiveIndex !== this.lastObjective;
+    const objectiveChanged = state.objectiveIndex !== this.lastObjective || state.asleep !== this.lastAsleep;
     if (objectiveChanged) {
       this.lastObjective = state.objectiveIndex;
+      this.lastAsleep = state.asleep;
       const def = state.objective;
       this.objectiveStep.textContent = `Цель ${def.step} · шаг ${state.objectiveIndex + 1} из ${OBJECTIVES.length}`;
       this.objectiveTitle.textContent = state.asleep ? 'Пупс уснул' : def.title;
@@ -296,7 +299,7 @@ export class Hud {
       this.trustFill.style.width = `${Math.max(2, state.trust)}%`;
       this.trustBarWrap.setAttribute('aria-valuenow', String(state.trust));
       this.trustMood.textContent = moodFor(state.trust);
-      const tone = state.trust >= 65 ? 'warm' : state.trust < 30 ? 'low' : 'mid';
+      const tone = state.trust >= 62 ? 'warm' : state.trust < 30 ? 'low' : 'mid';
       this.trustCard.classList.toggle('trust-warm', tone === 'warm');
       this.trustCard.classList.toggle('trust-low', tone === 'low');
       if (diff !== 0 && tone !== this.lastTrustTone) {

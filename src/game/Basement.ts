@@ -491,9 +491,10 @@ export class Basement {
       side: DoubleSide,
       blending: AdditiveBlending,
     });
-    const ring = new Mesh(new RingGeometry(0.25, 0.52, 44), mat);
+    // A slim pulsing marker around the cradle opening: visible only while carrying.
+    const ring = new Mesh(new RingGeometry(0.32, 0.375, 56), mat);
     ring.rotation.x = -Math.PI / 2;
-    ring.position.set(CRADLE.x, CRADLE.bedY + 0.25, CRADLE.z);
+    ring.position.set(CRADLE.x, CRADLE.bedY + 0.275, CRADLE.z);
     ring.renderOrder = 3;
     this.root.add(ring);
     this.cradleHighlight = ring;
@@ -650,15 +651,15 @@ export class Basement {
     if (this.hemi) this.hemi.intensity = 0.3 + 0.12 * effective;
     if (this.fillDir) this.fillDir.intensity = 0.38 + 0.1 * effective;
     if (this.cradleFill) {
-      const pulse = this.cradleHighlightVisible ? 1.25 + 0.35 * Math.sin(elapsed * 4.5) : 1;
-      this.cradleFill.intensity = (this.cradleHighlightVisible ? 5.5 : 2.2) * pulse;
+      const pulse = this.cradleHighlightVisible ? 1.1 + 0.25 * Math.sin(elapsed * 4.5) : 1;
+      this.cradleFill.intensity = (this.cradleHighlightVisible ? 3.4 : 2.2) * pulse;
     }
     for (const entry of this.bulbMaterials) {
       entry.mat.emissiveIntensity = entry.baseIntensity * effective;
     }
     if (this.coneMat) this.coneMat.uniforms.uOpacity.value = 0.095 * effective;
     if (this.cradleHighlightMat) {
-      this.cradleHighlightMat.opacity = this.cradleHighlightVisible ? 0.26 + 0.12 * Math.sin(elapsed * 4.5) : 0;
+      this.cradleHighlightMat.opacity = this.cradleHighlightVisible ? 0.3 + 0.12 * Math.sin(elapsed * 4.5) : 0;
     }
     if (this.cradleHighlight) this.cradleHighlight.visible = this.cradleHighlightVisible;
 
@@ -670,9 +671,12 @@ export class Basement {
       const count = arr.length / 3;
       for (let i = 0; i < count; i += 1) {
         const k = i * 3;
-        arr[k] = base[k] + Math.sin(elapsed * 0.17 + i * 1.31) * 0.22 + speeds[k] * elapsed;
+        const rawX = base[k] + Math.sin(elapsed * 0.17 + i * 1.31) * 0.22 + speeds[k] * elapsed;
+        const rawZ = base[k + 2] + Math.cos(elapsed * 0.13 + i * 0.77) * 0.2 + speeds[k + 2] * elapsed;
+        // Keep motes inside the room by wrapping their horizontal drift.
+        arr[k] = ((((rawX + 4.2) % 8.4) + 8.4) % 8.4) - 4.2;
         arr[k + 1] = 0.15 + ((((base[k + 1] - 0.15 + speeds[k + 1] * elapsed) % 2.5) + 2.5) % 2.5);
-        arr[k + 2] = base[k + 2] + Math.cos(elapsed * 0.13 + i * 0.77) * 0.2 + speeds[k + 2] * elapsed;
+        arr[k + 2] = ((((rawZ + 3.5) % 7.0) + 7.0) % 7.0) - 3.5;
       }
       pos.needsUpdate = true;
     }

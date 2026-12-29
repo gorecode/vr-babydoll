@@ -131,6 +131,18 @@ describe('GameProgress', () => {
     expect(model.carried).toBe(false);
   });
 
+  it('re-placing the doll in the cradle does not farm trust', () => {
+    const model = new GameProgress();
+    model.beginCarry(false);
+    model.endCarry(true, 0);
+    const afterFirstPlacement = model.trust;
+    for (let i = 0; i < 4; i += 1) {
+      model.beginCarry(true);
+      model.endCarry(true, 0);
+    }
+    expect(model.trust).toBe(afterFirstPlacement);
+  });
+
   it('sleeping locks further actions', () => {
     const model = new GameProgress();
     layInCradle(model);
