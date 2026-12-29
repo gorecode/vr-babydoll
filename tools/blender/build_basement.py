@@ -99,13 +99,15 @@ def pil_to_arr(im):
 def col255(c):
     return tuple(int(max(0.0, min(1.0, v)) * 255) for v in c)
 
-def save_jpg(arr, name, q=88):
+def save_jpg(arr, name, q=88, size=None):
     a = np.clip(arr, 0, 1)
     if a.ndim == 2:
         a = np.stack([a] * 3, -1)
-    q = min(96, q + 3)
-    Image.fromarray((a * 255 + 0.5).astype(np.uint8), 'RGB').save(
-        os.path.join(OUT, name), quality=q, subsampling=1)
+    q = min(92, q)
+    im = Image.fromarray((a * 255 + 0.5).astype(np.uint8), 'RGB')
+    if size is not None:
+        im = im.resize(size if isinstance(size, tuple) else (size, size), Image.Resampling.LANCZOS)
+    im.save(os.path.join(OUT, name), quality=q, subsampling=1)
 
 def normal_from_height(hgt, strength=3.0):
     gx = (np.roll(hgt, -1, 1) - np.roll(hgt, 1, 1)) * 0.5
@@ -190,9 +192,9 @@ def gen_concrete_wall():
     col *= (1 - speck[..., None] * 0.15)
     hgt = 0.5 + (fine - 0.5) * 0.5 + (med - 0.5) * 0.25 - cracks * 0.35 + salt * 0.1
     rough = np.clip(0.84 + (med - 0.5) * 0.14 - streak_mask * 0.25 - mold * 0.05, 0.45, 0.98)
-    save_jpg(col, 'concrete_wall_albedo.jpg', 90)
-    save_jpg(normal_from_height(hgt, 2.6), 'concrete_wall_normal.jpg', 92)
-    save_jpg(orm_img(rough, 0.0), 'concrete_wall_orm.jpg', 88)
+    save_jpg(col, 'concrete_wall_albedo.jpg', 86, size=512)
+    save_jpg(normal_from_height(hgt, 2.6), 'concrete_wall_normal.jpg', 86, size=512)
+    save_jpg(orm_img(rough, 0.0), 'concrete_wall_orm.jpg', 82, size=512)
 
 def gen_concrete_floor():
     N = 1024
@@ -217,9 +219,9 @@ def gen_concrete_floor():
     col = col * (1 - mold[..., None] * 0.35) + np.array([0.17, 0.20, 0.15]) * (mold[..., None] * 0.35)
     hgt = 0.5 + (fine - 0.5) * 0.5 + (med - 0.5) * 0.3 - cracks * 0.4
     rough = np.clip(0.74 + (med - 0.5) * 0.15 - wet * 0.35 - cracks * 0.1, 0.25, 0.95)
-    save_jpg(col, 'concrete_floor_albedo.jpg', 90)
-    save_jpg(normal_from_height(hgt, 3.2), 'concrete_floor_normal.jpg', 92)
-    save_jpg(orm_img(rough, 0.0), 'concrete_floor_orm.jpg', 88)
+    save_jpg(col, 'concrete_floor_albedo.jpg', 86, size=512)
+    save_jpg(normal_from_height(hgt, 3.2), 'concrete_floor_normal.jpg', 86, size=512)
+    save_jpg(orm_img(rough, 0.0), 'concrete_floor_orm.jpg', 82, size=512)
 
 def gen_brick():
     N = 1024
@@ -263,9 +265,9 @@ def gen_brick():
     pits = smoothstep(0.8, 0.92, fnoise(N, N, 2.5, 209))
     hgt -= pits * 0.12
     rough = np.where(mortar, 0.94, 0.86 + 0.08 * (n1 - 0.5) - mold * 0.1)
-    save_jpg(col, 'brick_albedo.jpg', 90)
-    save_jpg(normal_from_height(hgt, 5.5), 'brick_normal.jpg', 92)
-    save_jpg(orm_img(np.clip(rough, 0.5, 0.99), 0.0), 'brick_orm.jpg', 88)
+    save_jpg(col, 'brick_albedo.jpg', 86, size=512)
+    save_jpg(normal_from_height(hgt, 5.5), 'brick_normal.jpg', 86, size=512)
+    save_jpg(orm_img(np.clip(rough, 0.5, 0.99), 0.0), 'brick_orm.jpg', 82, size=512)
 
 def gen_wood():
     N = 1024
@@ -291,9 +293,9 @@ def gen_wood():
     col = col * (1 - gray[..., None] * 0.35) + np.array([0.30, 0.27, 0.23]) * (gray[..., None] * 0.35)
     hgt = 0.55 + (grain - 0.5) * 0.35 + (grain2 - 0.5) * 0.2 - gap * 0.45
     rough = np.clip(0.72 + (gray - 0.5) * 0.2 + (grain - 0.5) * 0.12, 0.45, 0.95)
-    save_jpg(col, 'wood_dark_albedo.jpg', 90)
-    save_jpg(normal_from_height(hgt, 3.0), 'wood_dark_normal.jpg', 92)
-    save_jpg(orm_img(rough, 0.0), 'wood_dark_orm.jpg', 88)
+    save_jpg(col, 'wood_dark_albedo.jpg', 86, size=512)
+    save_jpg(normal_from_height(hgt, 3.0), 'wood_dark_normal.jpg', 86, size=512)
+    save_jpg(orm_img(rough, 0.0), 'wood_dark_orm.jpg', 82, size=512)
 
 def gen_door_paint():
     N = 1024
@@ -315,9 +317,9 @@ def gen_door_paint():
     col = col * (1 - stain[..., None] * 0.35) + np.array([0.28, 0.18, 0.10]) * (stain[..., None] * 0.35)
     hgt = 0.5 + paint_mask * 0.12 + (grain - 0.5) * 0.25 + crackline * 0.1 - (1 - paint_mask) * 0.1
     rough = np.clip(0.58 + (1 - paint_mask) * 0.22 + (pn - 0.5) * 0.15, 0.35, 0.95)
-    save_jpg(col, 'door_paint_albedo.jpg', 90)
-    save_jpg(normal_from_height(hgt, 4.0), 'door_paint_normal.jpg', 92)
-    save_jpg(orm_img(rough, 0.0), 'door_paint_orm.jpg', 88)
+    save_jpg(col, 'door_paint_albedo.jpg', 86, size=512)
+    save_jpg(normal_from_height(hgt, 4.0), 'door_paint_normal.jpg', 86, size=512)
+    save_jpg(orm_img(rough, 0.0), 'door_paint_orm.jpg', 82, size=512)
 
 def gen_rust():
     N = 1024
@@ -338,9 +340,9 @@ def gen_rust():
     metal = 0.75 * (1 - mask) + 0.08 * mask
     rough = np.clip(0.42 * (1 - mask) + 0.86 * mask + (fine - 0.5) * 0.12, 0.2, 0.98)
     hgt = 0.5 + (fine - 0.5) * 0.4 - pit * 0.25 + mask * 0.08
-    save_jpg(col, 'rust_metal_albedo.jpg', 90)
-    save_jpg(normal_from_height(hgt, 4.5), 'rust_metal_normal.jpg', 92)
-    save_jpg(orm_img(rough, metal), 'rust_metal_orm.jpg', 90)
+    save_jpg(col, 'rust_metal_albedo.jpg', 86, size=512)
+    save_jpg(normal_from_height(hgt, 4.5), 'rust_metal_normal.jpg', 86, size=512)
+    save_jpg(orm_img(rough, metal), 'rust_metal_orm.jpg', 84, size=512)
 
 def gen_painted_metal():
     N = 512
@@ -355,9 +357,9 @@ def gen_painted_metal():
     hgt = 0.5 + paint_mask * 0.15 + (base - 0.5) * 0.2
     rough = np.clip(0.5 * paint_mask + 0.85 * (1 - paint_mask) + (base - 0.5) * 0.1, 0.3, 0.95)
     metal = 0.15 * paint_mask + 0.6 * (1 - paint_mask)
-    save_jpg(col, 'painted_metal_albedo.jpg', 90)
-    save_jpg(normal_from_height(hgt, 3.0), 'painted_metal_normal.jpg', 92)
-    save_jpg(orm_img(rough, metal), 'painted_metal_orm.jpg', 90)
+    save_jpg(col, 'painted_metal_albedo.jpg', 86, size=256)
+    save_jpg(normal_from_height(hgt, 3.0), 'painted_metal_normal.jpg', 86, size=256)
+    save_jpg(orm_img(rough, metal), 'painted_metal_orm.jpg', 84, size=256)
 
 def gen_fabric():
     N = 512
@@ -387,9 +389,9 @@ def gen_fabric():
     col = col * (1 - dirt[..., None] * 0.4) + np.array([0.22, 0.19, 0.15]) * (dirt[..., None] * 0.4)
     hgt = 0.5 + 0.25 * weave + 0.2 * (n - 0.5)
     rough = np.clip(0.93 + (n - 0.5) * 0.06, 0.8, 1.0)
-    save_jpg(col, 'fabric_albedo.jpg', 90)
-    save_jpg(normal_from_height(hgt, 1.8), 'fabric_normal.jpg', 92)
-    save_jpg(orm_img(rough, 0.0), 'fabric_orm.jpg', 88)
+    save_jpg(col, 'fabric_albedo.jpg', 86, size=256)
+    save_jpg(normal_from_height(hgt, 1.8), 'fabric_normal.jpg', 86, size=256)
+    save_jpg(orm_img(rough, 0.0), 'fabric_orm.jpg', 82, size=256)
 
 def gen_burlap():
     N = 256
@@ -401,9 +403,8 @@ def gen_burlap():
     dirt = smoothstep(0.58, 0.82, fbm(N, N, 1401, (40, 12), (1, 0.6)))
     col = col * (1 - dirt[..., None] * 0.4) + np.array([0.2, 0.17, 0.12]) * (dirt[..., None] * 0.4)
     hgt = 0.5 + 0.3 * weave + 0.2 * (n - 0.5)
-    save_jpg(col, 'burlap_albedo.jpg', 90)
-    save_jpg(normal_from_height(hgt, 2.2), 'burlap_normal.jpg', 92)
-    save_jpg(orm_img(np.full((N, N), 0.95), 0.0), 'burlap_orm.jpg', 88)
+    save_jpg(col, 'burlap_albedo.jpg', 86, size=256)
+    save_jpg(normal_from_height(hgt, 2.2), 'burlap_normal.jpg', 86, size=256)
 
 def gen_linoleum():
     N = 512
@@ -425,9 +426,9 @@ def gen_linoleum():
     col = col * (1 - dirt[..., None] * 0.52) + np.array([0.11, 0.085, 0.065]) * (dirt[..., None] * 0.52)
     hgt = 0.5 + (n - 0.5) * 0.2 + scr * 0.15 - worn * 0.1
     rough = np.clip(0.68 + worn * 0.2 + (n - 0.5) * 0.15, 0.35, 0.94)
-    save_jpg(col, 'linoleum_albedo.jpg', 90)
-    save_jpg(normal_from_height(hgt, 1.8), 'linoleum_normal.jpg', 92)
-    save_jpg(orm_img(rough, 0.0), 'linoleum_orm.jpg', 88)
+    save_jpg(col, 'linoleum_albedo.jpg', 86, size=256)
+    save_jpg(normal_from_height(hgt, 1.8), 'linoleum_normal.jpg', 86, size=256)
+    save_jpg(orm_img(rough, 0.0), 'linoleum_orm.jpg', 82, size=256)
 
 def gen_wallpaper():
     N = 512
@@ -451,17 +452,15 @@ def gen_wallpaper():
     mold = smoothstep(0.68, 0.86, fbm(N, N, 903, (35, 12, 4), (1, 0.6, 0.35)))
     col = col * (1 - mold[..., None] * 0.45) + np.array([0.17, 0.20, 0.15]) * (mold[..., None] * 0.45)
     rough = np.clip(0.88 + (n - 0.5) * 0.1, 0.7, 0.98)
-    save_jpg(col, 'wallpaper_albedo.jpg', 90)
-    save_jpg(orm_img(rough, 0.0), 'wallpaper_orm.jpg', 88)
+    save_jpg(col, 'wallpaper_albedo.jpg', 86, size=256)
 
 def gen_puddle():
     N = 256
     n = fbm(N, N, 1201, (40, 12, 4), (1, 0.6, 0.3))
     col = np.stack([0.13 + n * 0.05, 0.15 + n * 0.05, 0.14 + n * 0.045], -1)
     hgt = fnoise(N, N, 16, 1202)
-    save_jpg(col, 'puddle_albedo.jpg', 90)
-    save_jpg(normal_from_height(hgt, 0.9), 'puddle_normal.jpg', 92)
-    save_jpg(orm_img(np.full((N, N), 0.12), 0.0), 'puddle_orm.jpg', 88)
+    save_jpg(col, 'puddle_albedo.jpg', 86, size=128)
+    save_jpg(normal_from_height(hgt, 0.9), 'puddle_normal.jpg', 86, size=128)
 
 # ---------------- unique painted textures ----------------
 
@@ -492,7 +491,7 @@ def gen_poster_teplo():
         d.line(pts, fill=col255((0.50, 0.20, 0.12)), width=4)
     d.text((w // 2, 690), "НЕ ОСТАВЛЯЙТЕ ДВЕРИ ПОДЪЕЗДА ОТКРЫТЫМИ", font=font(FONT_BOLD, 15), fill=dark, anchor='mm')
     col = age_overlay(pil_to_arr(im), 1001, 0.9)
-    save_jpg(col, 'poster_teplo.jpg', 90)
+    save_jpg(col, 'poster_teplo.jpg', 88, size=(384, 576))
 
 def gen_poster_clean():
     w, h = 512, 768
@@ -517,7 +516,7 @@ def gen_poster_clean():
     d.rectangle([80, 690, 432, 698], fill=blue)
     d.text((w // 2, 722), "БЕРЕГИТЕ ОБЩЕЕ ИМУЩЕСТВО", font=font(FONT_BOLD, 18), fill=dark, anchor='mm')
     col = age_overlay(pil_to_arr(im), 1101, 0.9)
-    save_jpg(col, 'poster_clean.jpg', 90)
+    save_jpg(col, 'poster_clean.jpg', 88, size=(384, 576))
 
 def gen_poster_trud():
     w, h = 512, 768
@@ -546,7 +545,7 @@ def gen_poster_trud():
         d.line([(x, 640), (x + 18, 700)], fill=gold, width=5)
         d.ellipse([x - 7, 625, x + 7, 639], fill=gold)
     col = age_overlay(pil_to_arr(im), 1201, 0.9)
-    save_jpg(col, 'poster_trud.jpg', 90)
+    save_jpg(col, 'poster_trud.jpg', 88, size=(384, 576))
 
 def gen_child_drawing():
     w = h = 512
@@ -626,7 +625,7 @@ def gen_child_drawing():
         m = (np.abs(rx) < 38) & (np.abs(ry) < 12)
         col[m] = col[m] * 0.55 + np.array([0.82, 0.74, 0.50]) * 0.45
     col = age_overlay(col, 1301, 0.55, creases=False)
-    save_jpg(col, 'child_drawing.jpg', 90)
+    save_jpg(col, 'child_drawing.jpg', 88, size=384)
 
 def gen_sign(name, w, h, bg, border, lines, seed, icon=None):
     col = np.array(bg) * 0.9
@@ -657,7 +656,7 @@ def gen_sign(name, w, h, bg, border, lines, seed, icon=None):
     for sx, sy in [(22, 22), (w - 23, 22), (22, h - 23), (w - 23, h - 23)]:
         d.ellipse([sx - 6, sy - 6, sx + 6, sy + 6], fill=col255((0.25, 0.22, 0.18)), outline=col255((0.12, 0.1, 0.08)), width=2)
     col = pil_to_arr(im)
-    save_jpg(col, name + '.jpg', 90)
+    save_jpg(col, name + '.jpg', 88, size=(384, 144))
 
 def gen_signs():
     gen_sign('sign_panel', 512, 192, (0.76, 0.66, 0.30), col255((0.10, 0.08, 0.06)),
@@ -696,7 +695,7 @@ def gen_paper_sheet(name, seed, header, body_lines, stamp_text):
     d.text((sx, sy - 8), stamp_text, font=font(FONT_BOLD, 13), fill=col255((0.35, 0.25, 0.55)), anchor='mm')
     d.text((sx, sy + 10), "1987", font=font(FONT_BOLD, 12), fill=col255((0.35, 0.25, 0.55)), anchor='mm')
     col = age_overlay(pil_to_arr(im), seed + 1, 0.6, creases=False)
-    save_jpg(col, name + '.jpg', 90)
+    save_jpg(col, name + '.jpg', 88, size=256)
 
 def gen_cobweb():
     N = 512
@@ -730,6 +729,7 @@ def gen_cobweb():
         d.line([(math.cos(a) * r0, math.sin(a) * r0), (math.cos(a) * r1, math.sin(a) * r1)],
                fill=(200, 205, 210, 80), width=1)
     im = im.filter(ImageFilter.GaussianBlur(0.6))
+    im = im.resize((256, 256), Image.Resampling.LANCZOS)
     im.save(os.path.join(OUT, 'cobweb.png'), optimize=True)
 
 def main():
@@ -820,7 +820,7 @@ def load_image(name, srgb=True):
     return img
 
 
-def make_textured_material(name, prefix, tile, has_normal=True, has_orm=True, double_sided=True):
+def make_textured_material(name, prefix, tile, has_normal=True, has_orm=True, double_sided=True, rough_const=0.8):
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     nt = mat.node_tree
@@ -843,6 +843,8 @@ def make_textured_material(name, prefix, tile, has_normal=True, has_orm=True, do
         nt.links.new(orm.outputs['Color'], sep.inputs['Color'])
         nt.links.new(sep.outputs['Green'], bsdf.inputs['Roughness'])
         nt.links.new(sep.outputs['Blue'], bsdf.inputs['Metallic'])
+    else:
+        bsdf.inputs['Roughness'].default_value = rough_const
     if has_normal and os.path.exists(os.path.join(TEX_DIR, prefix + '_normal.jpg')):
         ntex = nt.nodes.new('ShaderNodeTexImage')
         ntex.location = (-520, -340)
@@ -933,10 +935,10 @@ def build_materials():
     make_textured_material('Rust_Metal', 'rust_metal', (1.0, 1.0))
     make_textured_material('Painted_Metal', 'painted_metal', (0.8, 0.8))
     make_textured_material('Fabric', 'fabric', (0.6, 0.6))
-    make_textured_material('Burlap', 'burlap', (0.45, 0.45))
+    make_textured_material('Burlap', 'burlap', (0.45, 0.45), has_orm=False, rough_const=0.95)
     make_textured_material('Linoleum', 'linoleum', (0.75, 0.75))
-    make_textured_material('Wallpaper', 'wallpaper', (0.75, 0.75), has_normal=False)
-    make_textured_material('Puddle', 'puddle', (1.2, 1.2))
+    make_textured_material('Wallpaper', 'wallpaper', (0.75, 0.75), has_normal=False, has_orm=False, rough_const=0.88)
+    make_textured_material('Puddle', 'puddle', (1.2, 1.2), has_orm=False, rough_const=0.12)
 
     for name, fname in [
         ('Poster_Teplo', 'poster_teplo.jpg'),
@@ -1355,7 +1357,34 @@ class MB:
         self._face(list(reversed(rows[-1])), [self._uv_vi(v, mat, 0) for v in reversed(rows[-1])], mat)
 
 
-def finish(mb, name, bevel=0.0, recalc=True, bevel_segments=1):
+KEEP_NODES = {
+    'Floor', 'Ceiling', 'Wall_Back', 'Wall_Front', 'Wall_Left', 'Wall_Right',
+    'Table_Top', 'Cradle', 'Door', 'Lamp_Bulb', 'Lamp_Cord', 'Papers',
+}
+
+
+def merge_static_props():
+    """Join all static props outside the contract nodes into one node at origin."""
+    global ENV_OBJECTS
+    keep = [o for o in ENV_OBJECTS if o.name in KEEP_NODES]
+    merge = [o for o in ENV_OBJECTS if o.name not in KEEP_NODES]
+    if not merge:
+        return
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in merge:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = merge[0]
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    bpy.ops.object.join()
+    merged = bpy.context.view_layer.objects.active
+    merged.name = 'Static_Props'
+    merged.data.name = 'Static_Props_mesh'
+    merged.location = (0.0, 0.0, 0.0)
+    ENV_OBJECTS = keep + [merged]
+    bpy.ops.object.select_all(action='DESELECT')
+
+
+def finish(mb, name, bevel=0.0, recalc=True, bevel_segments=2):
     mesh = bpy.data.meshes.new(name + "_mesh")
     mesh.from_pydata(mb.verts, [], mb.faces)
     mesh.update()
@@ -1589,7 +1618,7 @@ def build_cradle():
     finish(mb, 'Cradle', bevel=0.008, bevel_segments=2)
 
 
-def add_jar(mb, x, y_bottom, z, r, h, glass_mat, content_mat, lid_mat, label=True, segs=24):
+def add_jar(mb, x, y_bottom, z, r, h, glass_mat, content_mat, lid_mat, label=True, segs=16):
     yc = y_bottom + h / 2.0
     # content
     mb.cyl((x, y_bottom + h * 0.46, z), r * 0.78, h * 0.80, content_mat, axis='y', segs=segs)
@@ -1603,7 +1632,7 @@ def add_jar(mb, x, y_bottom, z, r, h, glass_mat, content_mat, lid_mat, label=Tru
         mb.cyl((x, y_bottom + h * 0.45, z), r * 1.015, h * 0.38, MATS['Paper_Plain'], axis='y', segs=segs, caps=False, smooth=True)
 
 
-def add_can(mb, x, y_bottom, z, r=0.043, h=0.12, mat=None, segs=20):
+def add_can(mb, x, y_bottom, z, r=0.043, h=0.12, mat=None, segs=12):
     mat = mat or MATS['Rust_Metal']
     mb.cyl((x, y_bottom + h / 2.0, z), r, h, mat, axis='y', segs=segs)
     mb.cyl((x, y_bottom + h / 2.0, z), r * 1.04, h * 0.55, MATS['Paper_Plain'], axis='y', segs=segs, caps=False, smooth=True)
@@ -1695,7 +1724,7 @@ def build_shelf():
     add_jar(mb, -4.33, 1.46, -1.30, 0.058, 0.18, glass_a, c_b, lid)
     add_can(mb, -4.34, 1.46, -1.04, mat=MATS['Painted_Metal'])
     # shelf 1.80
-    add_jar(mb, -4.33, 1.80, -2.66, 0.075, 0.24, glass_g, c_b, lid, segs=18)
+    add_jar(mb, -4.33, 1.80, -2.66, 0.075, 0.24, glass_g, c_b, lid, segs=16)
     add_can(mb, -4.34, 1.80, -2.35, mat=MATS['Painted_Metal'])
     add_can(mb, -4.34, 1.92, -2.35, mat=MATS['Rust_Metal'])
     mb.box((-4.32, 1.80 + 0.13, -1.72), (0.28, 0.26, 0.32), m_card, rot_y=-0.08)
@@ -1713,12 +1742,12 @@ def build_radiator():
     # cast iron sections
     for i in range(7):
         z = -0.02 + i * 0.14
-        mb.cyl((4.40, 0.52, z), 0.06, 0.60, m_pm, axis='y', segs=22)
-        mb.sphere((4.40, 0.82, z), 0.055, m_pm, segs=16, rings=10, scale=(0.9, 0.6, 0.9))
-        mb.sphere((4.40, 0.22, z), 0.055, m_pm, segs=16, rings=10, scale=(0.9, 0.6, 0.9))
+        mb.cyl((4.40, 0.52, z), 0.06, 0.60, m_pm, axis='y', segs=14)
+        mb.sphere((4.40, 0.82, z), 0.055, m_pm, segs=10, rings=6, scale=(0.9, 0.6, 0.9))
+        mb.sphere((4.40, 0.22, z), 0.055, m_pm, segs=10, rings=6, scale=(0.9, 0.6, 0.9))
     # headers
-    mb.cyl((4.40, 0.80, 0.40), 0.034, 0.90, m_pm, axis='z', segs=18)
-    mb.cyl((4.40, 0.24, 0.40), 0.034, 0.90, m_pm, axis='z', segs=18)
+    mb.cyl((4.40, 0.80, 0.40), 0.034, 0.90, m_pm, axis='z', segs=12)
+    mb.cyl((4.40, 0.24, 0.40), 0.034, 0.90, m_pm, axis='z', segs=12)
     # wall brackets
     for z in (0.06, 0.74):
         mb.box((4.46, 0.60, z), (0.08, 0.04, 0.05), m_rust)
@@ -1764,32 +1793,32 @@ def build_pipes():
     m_valve = MATS['Valve_Red']
     mb = MB((0, 0, 0))
     # main pipe along back wall
-    mb.cyl((-0.01, 2.40, -3.64), 0.055, 8.62, m_rust, axis='x', segs=22)
+    mb.cyl((-0.01, 2.40, -3.64), 0.055, 8.62, m_rust, axis='x', segs=14)
     for fx in (-3.2, -1.9, -0.6, 0.7, 2.0, 3.3):
-        mb.cyl((fx, 2.40, -3.64), 0.078, 0.035, m_rust, axis='x', segs=22)
+        mb.cyl((fx, 2.40, -3.64), 0.078, 0.035, m_rust, axis='x', segs=14)
         mb.box((fx, 2.40, -3.725), (0.035, 0.035, 0.17), m_rust)
     # left wall pipe
-    mb.cyl((-4.36, 2.40, 0.03), 0.048, 7.34, m_rust, axis='z', segs=20)
-    mb.sphere((-4.36, 2.40, -3.64), 0.068, m_rust, segs=16, rings=10)
+    mb.cyl((-4.36, 2.40, 0.03), 0.048, 7.34, m_rust, axis='z', segs=12)
+    mb.sphere((-4.36, 2.40, -3.64), 0.068, m_rust, segs=10, rings=6)
     for fz in (-2.2, -0.6, 1.0, 2.6):
-        mb.cyl((-4.36, 2.40, fz), 0.066, 0.03, m_rust, axis='z', segs=20)
+        mb.cyl((-4.36, 2.40, fz), 0.066, 0.03, m_rust, axis='z', segs=12)
     # corner vertical drop + floor flange
-    mb.cyl((-4.36, 1.21, -3.64), 0.055, 2.38, m_rust, axis='y', segs=20)
-    mb.cyl((-4.36, 0.02, -3.64), 0.095, 0.04, m_rust, axis='y', segs=20)
+    mb.cyl((-4.36, 1.21, -3.64), 0.055, 2.38, m_rust, axis='y', segs=12)
+    mb.cyl((-4.36, 0.02, -3.64), 0.095, 0.04, m_rust, axis='y', segs=14)
     # sewer stack in corner
-    mb.cyl((-4.30, 1.41, -3.48), 0.075, 2.78, m_rust, axis='y', segs=22)
+    mb.cyl((-4.30, 1.41, -3.48), 0.075, 2.78, m_rust, axis='y', segs=14)
     for cy in (0.8, 1.9, 2.62):
-        mb.cyl((-4.30, cy, -3.48), 0.092, 0.045, m_rust, axis='y', segs=22)
+        mb.cyl((-4.30, cy, -3.48), 0.092, 0.045, m_rust, axis='y', segs=14)
         mb.box((-4.41, cy, -3.48), (0.14, 0.035, 0.05), m_rust)
     # right wall pipe
-    mb.cyl((4.38, 2.36, 0.03), 0.042, 7.34, m_rust, axis='z', segs=20)
-    mb.sphere((4.38, 2.36, -3.64), 0.062, m_rust, segs=16, rings=10)
+    mb.cyl((4.38, 2.36, 0.03), 0.042, 7.34, m_rust, axis='z', segs=12)
+    mb.sphere((4.38, 2.36, -3.64), 0.062, m_rust, segs=10, rings=6)
     for fz in (-2.4, -0.9, 0.6, 2.1, 3.4):
-        mb.cyl((4.38, 2.36, fz), 0.060, 0.03, m_rust, axis='z', segs=20)
+        mb.cyl((4.38, 2.36, fz), 0.060, 0.03, m_rust, axis='z', segs=12)
         mb.box((4.44, 2.36, fz), (0.12, 0.035, 0.035), m_rust)
     # drop to radiator top
-    mb.sphere((4.38, 2.36, 0.88), 0.055, m_rust, segs=16, rings=10)
-    mb.cyl((4.38, 1.59, 0.88), 0.032, 1.54, m_rust, axis='y', segs=16)
+    mb.sphere((4.38, 2.36, 0.88), 0.055, m_rust, segs=10, rings=6)
+    mb.cyl((4.38, 1.59, 0.88), 0.032, 1.54, m_rust, axis='y', segs=12)
     mb.cyl((4.40, 0.83, 0.88), 0.032, 0.10, m_rust, axis='z', segs=16)
     # valve wheel
     pts = []
@@ -1806,7 +1835,7 @@ def build_pipes():
     # radiator bottom return
     mb.cyl((4.42, 0.13, -0.08), 0.028, 0.22, m_rust, axis='y', segs=16)
     mb.cyl((4.42, 0.022, -0.08), 0.06, 0.035, m_rust, axis='y', segs=16)
-    mb.sphere((4.40, 0.24, -0.08), 0.045, m_rust, segs=14, rings=10)
+    mb.sphere((4.40, 0.24, -0.08), 0.045, m_rust, segs=10, rings=6)
     # ceiling bracket for lamp cord (small hook plate)
     mb.box((0, 2.79, -0.35), (0.08, 0.02, 0.08), MATS['Metal_Dark'])
     finish(mb, 'Pipes', bevel=0.0)
@@ -1845,7 +1874,7 @@ def build_wires():
 def build_lamp():
     # Lamp_Bulb: separate node/material centered at (0, 2.15, -0.35)
     mb = MB((0, 2.15, -0.35))
-    mb.sphere((0, 2.15, -0.35), 0.042, MATS['Lamp_Emissive'], segs=28, rings=16, scale=(1.0, 1.25, 1.0))
+    mb.sphere((0, 2.15, -0.35), 0.042, MATS['Lamp_Emissive'], segs=20, rings=12, scale=(1.0, 1.25, 1.0))
     finish(mb, 'Lamp_Bulb', recalc=True)
 
     # Lamp_Cord: origin at ceiling attachment (0, 2.8, -0.35)
@@ -1855,14 +1884,14 @@ def build_lamp():
     m_pm = MATS['Painted_Metal']
     mb.tube([(0, 2.8, -0.35), (0.018, 2.62, -0.35), (0.01, 2.46, -0.35), (0.0, 2.34, -0.35)], 0.007, m_rub, segs=10)
     # socket
-    mb.cyl((0, 2.285, -0.35), 0.028, 0.095, m_rust, axis='y', segs=18)
-    mb.cyl((0, 2.325, -0.35), 0.036, 0.025, m_pm, axis='y', segs=18)
+    mb.cyl((0, 2.285, -0.35), 0.028, 0.095, m_rust, axis='y', segs=12)
+    mb.cyl((0, 2.325, -0.35), 0.036, 0.025, m_pm, axis='y', segs=12)
     # enamel shade (closed thin shell)
     profile = [
         (0.030, 2.335), (0.070, 2.325), (0.125, 2.292), (0.185, 2.245), (0.235, 2.195),
         (0.229, 2.188), (0.180, 2.238), (0.122, 2.284), (0.068, 2.316), (0.030, 2.326),
     ]
-    mb.lathe((0, -0.35), profile, MATS['Shade_Enamel'], segs=36, smooth=True, caps=False)
+    mb.lathe((0, -0.35), profile, MATS['Shade_Enamel'], segs=24, smooth=True, caps=False)
     finish(mb, 'Lamp_Cord', recalc=True)
 
 
@@ -1917,11 +1946,11 @@ def build_clutter():
     # Bucket + broom
     mb = MB((4.06, 0, -1.05))
     prof = [(0.155, 0.30), (0.145, 0.22), (0.125, 0.10), (0.11, 0.01), (0.10, 0.01), (0.115, 0.10), (0.135, 0.22), (0.145, 0.29)]
-    mb.lathe((4.06, -1.05), prof, MATS['Painted_Metal'], segs=28, smooth=True, caps=False)
+    mb.lathe((4.06, -1.05), prof, MATS['Painted_Metal'], segs=20, smooth=True, caps=False)
     # rim
     pts = []
-    for i in range(29):
-        a = 2.0 * math.pi * i / 28.0
+    for i in range(21):
+        a = 2.0 * math.pi * i / 20.0
         pts.append((4.06 + 0.153 * math.cos(a), 0.30, -1.05 + 0.153 * math.sin(a)))
     mb.tube(pts, 0.008, MATS['Rust_Metal'], segs=8, caps=False)
     # handle arc
@@ -1936,9 +1965,9 @@ def build_clutter():
 
     # Sacks (slumped burlap bags)
     mb = MB((0, 0, 0))
-    mb.sphere((-3.25, 0.20, 3.02), 0.26, m_burlap, segs=24, rings=14, scale=(1.35, 0.78, 1.0))
+    mb.sphere((-3.25, 0.20, 3.02), 0.26, m_burlap, segs=16, rings=10, scale=(1.35, 0.78, 1.0))
     mb.cyl((-3.05, 0.42, 2.92), 0.055, 0.10, m_burlap, axis='y', segs=16, r_top=0.02)
-    mb.sphere((2.72, 0.18, 3.18), 0.24, m_burlap, segs=24, rings=14, scale=(1.25, 0.75, 1.0))
+    mb.sphere((2.72, 0.18, 3.18), 0.24, m_burlap, segs=16, rings=10, scale=(1.25, 0.75, 1.0))
     mb.cyl((2.90, 0.37, 3.10), 0.05, 0.09, m_burlap, axis='y', segs=16, r_top=0.02)
     # small box near crates
     mb.box((4.02, 0.10, 0.90), (0.24, 0.20, 0.20), m_wood, rot_y=0.25)
@@ -1948,7 +1977,7 @@ def build_clutter():
     bx, bz = -4.06, 0.55
     mb = MB((bx, 0, bz))
     bprof = [(0.185, 0.62), (0.232, 0.46), (0.25, 0.31), (0.232, 0.16), (0.185, 0.0)]
-    mb.lathe((bx, bz), bprof, m_wood, segs=32, smooth=True, caps=True)
+    mb.lathe((bx, bz), bprof, m_wood, segs=20, smooth=True, caps=True)
     for (hy, hr) in [(0.11, 0.214), (0.31, 0.256), (0.51, 0.214)]:
         pts = []
         for i in range(33):
@@ -1956,7 +1985,7 @@ def build_clutter():
             pts.append((bx + hr * math.cos(a), hy, bz + hr * math.sin(a)))
         mb.tube(pts, 0.013, MATS['Rust_Metal'], segs=8, caps=False)
     # top lid inset
-    mb.cyl((bx, 0.60, bz), 0.175, 0.03, m_wood, axis='y', segs=32)
+    mb.cyl((bx, 0.60, bz), 0.175, 0.03, m_wood, axis='y', segs=20)
     finish(mb, 'Barrel', bevel=0.0)
 
     # Debris chunks
@@ -2270,6 +2299,7 @@ def main():
     build_clutter()
     build_floor_details()
     build_wall_details()
+    merge_static_props()
 
     # Stats
     depsgraph = bpy.context.evaluated_depsgraph_get()
