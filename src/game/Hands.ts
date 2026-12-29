@@ -94,7 +94,7 @@ function getMaterials() {
     sheenColor: new Color(0xffb49b),
     sheenRoughness: 0.65,
     emissive: new Color(0x2c1a12),
-    emissiveIntensity: 0.32,
+    emissiveIntensity: 0.48,
     bumpMap: bumpMap ?? undefined,
     bumpScale: 0.0012,
   });
@@ -106,18 +106,18 @@ function getMaterials() {
     emissiveIntensity: 0.25,
   });
   const cuff = new MeshStandardMaterial({
-    color: new Color(0x5b5342),
+    color: new Color(0x645a47),
     roughness: 0.96,
     metalness: 0,
-    emissive: new Color(0x0d0c09),
-    emissiveIntensity: 0.4,
+    emissive: new Color(0x14120d),
+    emissiveIntensity: 0.5,
   });
   const sleeve = new MeshStandardMaterial({
-    color: new Color(0x484236),
+    color: new Color(0x504a3c),
     roughness: 0.94,
     metalness: 0,
-    emissive: new Color(0x0d0c09),
-    emissiveIntensity: 0.35,
+    emissive: new Color(0x14120d),
+    emissiveIntensity: 0.5,
   });
   const seam = new MeshStandardMaterial({
     color: new Color(0x8a5f49),
@@ -246,6 +246,16 @@ export class HandRig {
     // — thumb —
     this.thumbJoints = this.buildThumb(mats);
     this.wrist.add(this.thumbJoints[0]);
+
+    // Keep the first-person hands readable in dim corners: they receive the
+    // scene lights directly without sampling the spotlight shadow map.
+    this.root.traverse((obj) => {
+      const mesh = obj as Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+      }
+    });
 
     this.applyCurl();
   }

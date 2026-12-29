@@ -23,8 +23,12 @@ export const CRADLE = {
   /** Height of the mattress top where the doll's back rests. */
   bedY: 0.63,
   yaw: 0,
-  halfWidthX: 0.34,
-  halfLengthZ: 0.42,
+  /** Usable interior half-extents (inside the boards, matched to basement.glb). */
+  halfWidthX: 0.27,
+  halfLengthZ: 0.27,
+  /** Outer footprint of the cradle box (for player collision). */
+  outerHalfX: 0.48,
+  outerHalfZ: 0.34,
 } as const;
 
 export const DOOR = {
@@ -38,10 +42,10 @@ export const DOOR = {
 
 export const SPAWN = {
   x: 0,
-  z: 2.55,
+  z: 2.25,
   eyeHeight: 1.62,
   yaw: 0,
-  pitch: -0.34,
+  pitch: -0.4,
 } as const;
 
 export const PLAYER_RADIUS = 0.27;
@@ -71,15 +75,17 @@ export const PLAYER_OBSTACLES: readonly BoxObstacle[] = [
     minZ: TABLE.z - TABLE.depth / 2 - 0.08,
     maxZ: TABLE.z + TABLE.depth / 2 + 0.08,
   },
-  // cradle
+  // cradle (outer box)
   {
-    minX: CRADLE.x - CRADLE.halfWidthX - 0.06,
-    maxX: CRADLE.x + CRADLE.halfWidthX + 0.06,
-    minZ: CRADLE.z - CRADLE.halfLengthZ - 0.06,
-    maxZ: CRADLE.z + CRADLE.halfLengthZ + 0.06,
+    minX: CRADLE.x - CRADLE.outerHalfX - 0.04,
+    maxX: CRADLE.x + CRADLE.outerHalfX + 0.04,
+    minZ: CRADLE.z - CRADLE.outerHalfZ - 0.04,
+    maxZ: CRADLE.z + CRADLE.outerHalfZ + 0.04,
   },
   // shelf on the left wall
   { minX: -4.5, maxX: -3.8, minZ: -3.3, maxZ: -0.8 },
+  // crate on the left near the entrance (note 3 lies on it)
+  { minX: -2.98, maxX: -2.22, minZ: 1.36, maxZ: 2.08 },
 ];
 
 export function tableContains(x: number, z: number, margin = 0): boolean {

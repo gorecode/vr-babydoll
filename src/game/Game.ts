@@ -229,7 +229,7 @@ export class Game {
     this.renderer.setClearColor(0x070806, 1);
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFSoftShadowMap;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -268,7 +268,7 @@ export class Game {
     this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.composer.setSize(window.innerWidth, window.innerHeight);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new Vector2(window.innerWidth, window.innerHeight), 0.3, 0.6, 0.82);
+    this.bloom = new UnrealBloomPass(new Vector2(window.innerWidth, window.innerHeight), 0.22, 0.55, 0.88);
     this.composer.addPass(this.bloom);
     this.cinematic = new ShaderPass(CINEMATIC_SHADER as never);
     this.composer.addPass(this.cinematic);
@@ -375,8 +375,10 @@ export class Game {
     this.composer.setPixelRatio(dpr);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.composer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.shadowMap.enabled = high;
+    this.renderer.shadowMap.needsUpdate = true;
     this.bloom.enabled = high;
-    this.bloom.strength = 0.3;
+    this.bloom.strength = 0.22;
     this.cinematic.uniforms.uGrain.value = high ? 0.045 : 0.03;
     this.basement.setQuality(high);
     this.hud.setQuality(this.quality);
@@ -961,11 +963,11 @@ export class Game {
   }
 
   private updateTitleCamera(t: number): void {
-    const x = 0.82 + Math.sin(t * 0.085) * 0.12;
-    const z = 2.08 + Math.cos(t * 0.06) * 0.07;
-    const y = 1.46 + Math.sin(t * 0.12) * 0.035;
+    const x = 0.68 + Math.sin(t * 0.085) * 0.1;
+    const z = 1.62 + Math.cos(t * 0.06) * 0.05;
+    const y = 1.33 + Math.sin(t * 0.12) * 0.025;
     this.camera.position.set(x, y, z);
-    this.camera.lookAt(-0.82, 0.93, -0.45);
+    this.camera.lookAt(-1.08, 0.96, -0.42);
   }
 
   private cameraWorldPos(out = new Vector3()): Vector3 {
@@ -1246,16 +1248,18 @@ export class Game {
       curl = 0.34;
       spread = 1.0;
     } else {
-      // Build a natural resting pose from the pointer ray.
-      this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-      const p = gesturePoint;
-      forward.copy(this.raycaster.ray.direction);
-      wrist.copy(p).addScaledVector(forward, -0.14).addScaledVector(camRight, 0.05).addScaledVector(camUp, -0.02);
-      // If the ray points at empty space, keep the hand in a comfortable lower-right/left area.
-      if (wrist.distanceTo(camPos) > 1.25) {
-        wrist.copy(camPos).addScaledVector(camDir, 0.6).addScaledVector(camRight, 0.11).addScaledVector(camUp, -0.1);
-      }
-      curl = 0.2;
+      // No interactive target under the cursor: rest the active hand in the
+      // lower corner on its natural side, leaving the view of the room clear.
+      const sideSign = this.activeHand === 'R' ? 1 : -1;
+      const restBob = Math.sin(this.visualTime * 1.1 + (sideSign > 0 ? 0 : 1.7)) * 0.006;
+      wrist
+        .copy(camPos)
+        .addScaledVector(camDir, 0.58)
+        .addScaledVector(camRight, sideSign * 0.25)
+        .addScaledVector(camUp, -0.205 + restBob);
+      forward.copy(camDir).addScaledVector(camRight, -sideSign * 0.18).addScaledVector(camUp, 0.08).normalize();
+      upHint.copy(camUp).addScaledVector(camRight, -sideSign * 0.15);
+      curl = 0.28;
       spread = 1.0;
     }
     clampWrist(wrist, camPos, 0.25, 2.25);
@@ -1942,11 +1946,16 @@ export class Game {
       },
       projectPoint: (x: number, y: number, z: number) => this.projectWorld(new Vector3(x, y, z)),
       teleport: (x: number, z: number, yaw = 0, pitch = -0.35) => {
+        const oldCam = this.cameraWorldPos(new Vector3());
         const r = resolvePlayerMove(this.playerPos.x, this.playerPos.z, x, z);
         this.playerPos.set(r.x, 0, r.z);
         this.yaw = yaw;
         this.pitch = pitch;
         if (this.phase === 'playing' && !this.xrActive) this.updatePlayer(0);
+        if (this.grab) {
+          const newCam = this.cameraWorldPos(new Vector3());
+          this.grab.lastTarget.add(newCam.sub(oldCam));
+        }
       },
       lookAt: (x: number, y: number, z: number) => {
         const dx = x - this.playerPos.x;

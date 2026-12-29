@@ -239,7 +239,7 @@ body.xr-active #scene-container canvas {
 }
 
 .title-tagline {
-  margin: 0 0 0 0.42rem;
+  margin: clamp(32px, 4.4vh, 44px) 0 0 0.42rem;
   font-family: var(--font-display);
   font-weight: 500;
   font-size: clamp(0.66rem, 0.95vw, 0.85rem);
@@ -737,13 +737,13 @@ kbd {
 .toast-stack {
   position: absolute;
   left: 50%;
-  top: clamp(96px, 15vh, 152px);
+  bottom: clamp(118px, 15.5vh, 146px);
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  width: min(560px, 86vw);
+  width: min(540px, 86vw);
   pointer-events: none;
   z-index: 6;
 }
@@ -1319,7 +1319,7 @@ kbd {
     right: 10px;
   }
   .toast-stack {
-    top: 170px;
+    bottom: 150px;
   }
   .controls-ribbon {
     display: none;

@@ -329,12 +329,22 @@ export class Pups {
       const loader = new GLTFLoader();
       const gltf = await loader.loadAsync(url);
       const rig = gltf.scene;
+      const seenMaterials = new Set<unknown>();
       rig.traverse((o) => {
         const mesh = o as Mesh;
         if (mesh.isMesh) {
           mesh.castShadow = true;
-          mesh.receiveShadow = true;
+          // The doll receives lighting from the scene lights but skips the shadow map:
+          // the tight spotlight shadow map self-shadows the small onesie mesh.
+          mesh.receiveShadow = false;
           mesh.frustumCulled = false;
+          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const mat of materials) {
+            if (mat && !seenMaterials.has(mat)) {
+              seenMaterials.add(mat);
+              (mat as { needsUpdate?: boolean }).needsUpdate = true;
+            }
+          }
         }
       });
       this.rig = rig;
@@ -390,6 +400,17 @@ export class Pups {
     rig.traverse((o) => {
       if (o.name && !this.bones.has(o.name)) this.bones.set(o.name, o);
     });
+    // glTF loader sanitises node names for animation tracks (strips dots), so
+    // register contract names such as "hand.L" as aliases of "handL".
+    for (const side of ['L', 'R']) {
+      for (const base of ['clavicle', 'upper_arm', 'forearm', 'hand', 'thigh', 'shin', 'foot', 'toe']) {
+        const dotted = `${base}.${side}`;
+        if (this.bones.has(dotted)) continue;
+        const sanitized = `${base}${side}`;
+        const node = this.bones.get(sanitized);
+        if (node) this.bones.set(dotted, node);
+      }
+    }
 
     // Anchors.
     this.anchors.length = 0;
@@ -720,12 +741,19 @@ export class Pups {
       if (!body.lifted || !this.carried) return;
       this.carried = false;
       const rootPos = this.root.position;
+      // Use the intended carry position for placement so a fast walk does not drop the doll at the rim.
+      const placeX = this.desiredRootPos.x;
+      const placeZ = this.desiredRootPos.z;
       const heightAbove = rootPos.y - (surfaceHeightAt(rootPos.x, rootPos.z) + DOLL_SURFACE_OFFSET);
-      if (overCradle(rootPos.x, rootPos.z, 0.03)) {
+      if (overCradle(placeX, placeZ, 0.03)) {
         this.inCradle = true;
         this.clearPose();
         this.desiredRootPos.copy(CRADLE_POSITION);
         this.desiredRootQuat.setFromEuler(this._e1.set(0, CRADLE.yaw, 0, 'YXZ'));
+        if (this.root.position.distanceTo(CRADLE_POSITION) > 0.75) {
+          this.root.position.copy(CRADLE_POSITION);
+          this.root.quaternion.copy(this.desiredRootQuat);
+        }
         this.callbacks?.onBodyRelease(true, 0);
         return;
       }
