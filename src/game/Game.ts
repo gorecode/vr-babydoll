@@ -455,7 +455,7 @@ export class Game {
     window.addEventListener('blur', () => this.onBlur());
     window.addEventListener('pointermove', (e) => this.onPointerMove(e));
     window.addEventListener('pointerup', (e) => this.onPointerUp(e));
-    window.addEventListener('pointercancel', (e) => this.onPointerUp(e));
+    window.addEventListener('pointercancel', (e) => this.onPointerCancel(e));
     canvas.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerleave', () => {
@@ -607,6 +607,22 @@ export class Game {
           transform: none;
           font-size: 10px;
           line-height: 1.4;
+        }
+        /* Keep the debug overlay clear of the touch joystick on phones. */
+        body.touch-mode #perf-stats {
+          left: auto;
+          right: 8px;
+          bottom: 118px;
+          max-width: 48vw;
+        }
+      }
+      @media (max-width: 900px) and (max-height: 500px) {
+        body.touch-mode #perf-stats {
+          top: 8px;
+          right: 8px;
+          bottom: auto;
+          max-width: 180px;
+          font-size: 9px;
         }
       }
     `;
@@ -1165,7 +1181,17 @@ export class Game {
     }
   }
 
-  private onTouchUp(e: PointerEvent): void {
+  private onPointerCancel(e: PointerEvent): void {
+    if (e.pointerType !== 'mouse') {
+      this.onTouchUp(e, true);
+      return;
+    }
+    // A cancelled mouse gesture is an interruption, not an intentional drop.
+    this.looking = false;
+    if (this.grab) this.cancelGrabSafely();
+  }
+
+  private onTouchUp(e: PointerEvent, cancelled = false): void {
     if (e.pointerId !== this.touchPointerId) return;
     const kind = this.touchKind;
     this.touchPointerId = null;
@@ -1178,7 +1204,10 @@ export class Game {
     if (kind === 'look') {
       this.looking = false;
     } else if (kind === 'grab') {
-      if (this.grab) this.endActiveGrab();
+      if (this.grab) {
+        if (cancelled) this.cancelGrabSafely();
+        else this.endActiveGrab();
+      }
     } else if (kind === 'stroke') {
       this.touchHoverActive = false;
       this.hasPrevGesturePoint = false;
