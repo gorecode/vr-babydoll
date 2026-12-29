@@ -121,6 +121,18 @@ class FakeConvolverNode extends FakeAudioNode {
   normalize = true;
 }
 
+class FakeDynamicsCompressorNode extends FakeAudioNode {
+  threshold = new FakeAudioParam(-24);
+  knee = new FakeAudioParam(30);
+  ratio = new FakeAudioParam(12);
+  attack = new FakeAudioParam(0.003);
+  release = new FakeAudioParam(0.25);
+}
+
+class FakeStereoPannerNode extends FakeAudioNode {
+  pan = new FakeAudioParam(0);
+}
+
 class FakeAudioBuffer {
   readonly duration: number;
   private readonly channels: Float32Array[];
@@ -179,6 +191,18 @@ class FakeAudioContext {
     return node;
   }
 
+  createDynamicsCompressor(): FakeDynamicsCompressorNode {
+    const node = new FakeDynamicsCompressorNode();
+    this.created.push(node);
+    return node;
+  }
+
+  createStereoPanner(): FakeStereoPannerNode {
+    const node = new FakeStereoPannerNode();
+    this.created.push(node);
+    return node;
+  }
+
   createBuffer(channels: number, length: number, sampleRate: number): FakeAudioBuffer {
     return new FakeAudioBuffer(channels, length, sampleRate);
   }
@@ -227,7 +251,8 @@ describe('AudioEngine without AudioContext', () => {
       engine.stopHeartbeat();
       for (const name of ALL_SFX) {
         engine.playSfx(name);
-        engine.playSfx(name, { volume: 0.5, pitch: 1.2 });
+        engine.playSfx(name, { volume: 0.5, pitch: 1.2, pan: -0.4 });
+        engine.playSfx(name, { pan: 4 });
       }
       engine.dispose();
       engine.dispose();
@@ -341,7 +366,7 @@ describe('AudioEngine with a fake AudioContext', () => {
     engine.dispose();
   });
 
-  it('plays every SFX with volume/pitch options and disconnects all nodes on dispose', async () => {
+  it('plays every SFX with volume/pitch/pan options and disconnects all nodes on dispose', async () => {
     vi.stubGlobal('AudioContext', FakeAudioContext);
     const engine = new AudioEngine();
     await engine.unlock();
@@ -350,7 +375,7 @@ describe('AudioEngine with a fake AudioContext', () => {
     for (const name of ALL_SFX) {
       const before = ctx.created.length;
       expect(() => {
-        engine.playSfx(name, { volume: 0.8, pitch: 1.1 });
+        engine.playSfx(name, { volume: 0.8, pitch: 1.1, pan: 0.5 });
       }).not.toThrow();
       expect(ctx.created.length).toBeGreaterThan(before);
     }
@@ -371,6 +396,118 @@ describe('AudioEngine with a fake AudioContext', () => {
     // The engine can be unlocked again after dispose.
     await engine.unlock();
     expect(FakeAudioContext.instances).toHaveLength(2);
+    engine.dispose();
+  });
+
+  it('routes master through a dynamics compressor and grills pan into a StereoPannerNode', async () => {
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    const engine = new AudioEngine();
+    engine.setMasterVolume(0.5);
+    await engine.unlock();
+    const ctx = FakeAudioContext.instances[0];
+
+    const compressor = ctx.created.find(
+      (node): node is FakeDynamicsCompressorNode => node instanceof FakeDynamicsCompressorNode,
+    );
+    expect(compressor).toBeDefined();
+    expect(compressor!.ratio.value).toBeGreaterThan(1);
+    expect(compressor!.connections).toContain(ctx.destination);
+
+    const before = ctx.created.length;
+    engine.playSfx('giggle', { pan: 0.75 });
+    const panner = ctx.created
+      .slice(before)
+      .find((node): node is FakeStereoPannerNode => node instanceof FakeStereoPannerNode);
+    expect(panner).toBeDefined();
+    expect(panner!.pan.value).toBeCloseTo(0.75, 5);
+    expect(panner!.connections.length).toBeGreaterThan(0);
+
+    const beforeClamped = ctx.created.length;
+    engine.playSfx('thud', { pan: -5 });
+    const clamped = ctx.created
+      .slice(beforeClamped)
+      .find((node): node is FakeStereoPannerNode => node instanceof FakeStereoPannerNode);
+    expect(clamped).toBeDefined();
+    expect(clamped!.pan.value).toBe(-1);
+
+    // Pan 0 keeps the dry path without creating a panner.
+    const beforeDry = ctx.created.length;
+    engine.playSfx('thud', { pan: 0 });
+    expect(
+      ctx.created
+        .slice(beforeDry)
+        .some((node) => node instanceof FakeStereoPannerNode),
+    ).toBe(false);
+
+    engine.dispose();
+  });
+
+  it('plays ambient layers with stereo events and cleans up every timer on dispose', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('AudioContext', FakeAudioContext);
+      const engine = new AudioEngine();
+      await engine.unlock();
+      const ctx = FakeAudioContext.instances[0];
+
+      engine.startAmbient();
+      ctx.currentTime = 12;
+      vi.advanceTimersByTime(600); // triggers drip / pipe knock / crackle ticks
+
+      const panners = ctx.created.filter((node) => node instanceof FakeStereoPannerNode);
+      expect(panners.length).toBeGreaterThan(0);
+
+      // Music box shimmer and bass scheduling stay idempotent while running.
+      engine.startMusicBox();
+      const afterMusic = ctx.created.length;
+      ctx.currentTime += 1;
+      vi.advanceTimersByTime(800);
+      expect(ctx.created.length).toBeGreaterThan(afterMusic);
+      engine.startMusicBox();
+      engine.stopMusicBox();
+
+      engine.startHeartbeat(140);
+      vi.advanceTimersByTime(500);
+      engine.startHeartbeat(90);
+      engine.stopHeartbeat();
+
+      // stopMusicBox fades out; nodes are released by the cleanup timer.
+      engine.stopAmbient();
+      engine.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(ctx.created.every((node) => node.disconnectCount >= 1)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('restarts ambient, music box and heartbeat after stopping', async () => {
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    const engine = new AudioEngine();
+    await engine.unlock();
+    const ctx = FakeAudioContext.instances[0];
+
+    engine.startAmbient();
+    engine.stopAmbient();
+    const afterStop = ctx.created.length;
+    engine.startAmbient();
+    expect(ctx.created.length).toBeGreaterThan(afterStop);
+    engine.stopAmbient();
+
+    engine.startMusicBox();
+    engine.stopMusicBox();
+    const afterMusicStop = ctx.created.length;
+    engine.startMusicBox();
+    expect(ctx.created.length).toBeGreaterThan(afterMusicStop);
+    engine.stopMusicBox();
+
+    engine.startHeartbeat(70);
+    engine.stopHeartbeat();
+    const afterHeartStop = ctx.created.length;
+    engine.startHeartbeat(90);
+    expect(ctx.created.length).toBeGreaterThan(afterHeartStop);
+    engine.stopHeartbeat();
+
     engine.dispose();
   });
 });
