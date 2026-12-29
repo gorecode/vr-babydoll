@@ -5,11 +5,224 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0b0c0a" />
     <title>ПУПС · заброшенный подвал</title>
-    <meta name="description" content="ПУПС — интерактивная WebXR-сцена на Three.js: риггед-кукла в заброшенном подвале, настоящие 3D-руки, захват, щекотка и колыбельная." />
+    <meta
+      name="description"
+      content="ПУПС — интерактивная WebXR-сцена на Three.js: риггед-кукла в заброшенном подвале, настоящие 3D-руки, захват, щекотка и колыбельная."
+    />
   </head>
   <body>
     <div id="app">
-      <div id="boot">Загрузка подвала…</div>
+      <div id="scene-container" aria-hidden="true"></div>
+      <div class="fx fx-vignette" aria-hidden="true"></div>
+      <div class="fx fx-grain" aria-hidden="true"></div>
+      <div class="fx fx-letterbox" aria-hidden="true"></div>
+
+      <div id="boot" role="status">
+        <div class="boot-mark">ПУПС</div>
+        <div class="boot-sub">заброшенный подвал</div>
+        <div class="boot-bar"><span id="boot-progress"></span></div>
+        <div class="boot-text" id="boot-text">Загрузка…</div>
+      </div>
+
+      <!-- ───── Loading / title ───── -->
+      <section id="title-screen" class="overlay hidden" aria-labelledby="title-heading">
+        <div class="title-panel">
+          <div class="title-kicker reveal">интерактивная VR-сцена · 2026</div>
+          <h1 id="title-heading" class="title-word reveal">ПУПС</h1>
+          <div class="title-tagline reveal">reborn doll · vr</div>
+          <p class="title-lead reveal">
+            В заброшенном подвале кто-то оставил его одного.<br />
+            Подойди. Возьми на руки. Вспомни, что значит быть нужным.
+          </p>
+          <div class="title-actions reveal">
+            <button id="btn-start" class="btn btn-primary" type="button">
+              <span>ВОЙТИ В ПОДВАЛ</span>
+              <span class="btn-arrow" aria-hidden="true">→</span>
+            </button>
+            <button id="btn-vr-title" class="btn btn-ghost hidden" type="button">
+              <span class="vr-badge">VR</span>
+              <span>Играть в гарнитуре</span>
+            </button>
+            <button id="btn-help-title" class="btn btn-text" type="button">Как играть</button>
+          </div>
+          <div class="title-meta reveal">
+            <span>Three.js · WebXR · Blender</span>
+            <span class="dot">·</span>
+            <span>Клавиатура и мышь или VR-гарнитура</span>
+          </div>
+          <p class="title-note reveal">
+            Пупс — одетая кукла-младенец (reborn doll). Взаимодействие несексуальное: забота, игра и физика
+            тряпичной куклы. Без наготы, крови и жестокости.
+          </p>
+        </div>
+        <div class="title-scrim" aria-hidden="true"></div>
+      </section>
+
+      <!-- ───── HUD ───── -->
+      <section id="hud" class="hidden" aria-label="Игровой интерфейс">
+        <div class="hud-top">
+          <div class="objective-card" id="objective-card">
+            <div class="objective-head">
+              <span class="objective-step" id="objective-step">ЦЕЛЬ I</span>
+              <span class="objective-dots" id="objective-dots" aria-hidden="true"></span>
+            </div>
+            <div class="objective-title" id="objective-title">Коснись Пупса</div>
+            <div class="objective-hint" id="objective-hint"></div>
+          </div>
+
+          <div class="status-cluster">
+            <div class="meter-card trust-card" id="trust-card">
+              <div class="meter-head">
+                <span class="meter-label">Доверие Пупса</span>
+                <span class="meter-value" id="trust-value">40</span>
+              </div>
+              <div class="meter-track" role="progressbar" aria-label="Доверие Пупса" aria-valuemin="0" aria-valuemax="100" aria-valuenow="40" id="trust-bar-wrap">
+                <div class="meter-fill trust-fill" id="trust-fill"></div>
+              </div>
+              <div class="meter-foot">
+                <span id="trust-mood">насторожен</span>
+                <span id="notes-counter">Записки: 0 / 3</span>
+              </div>
+            </div>
+
+            <div class="meter-card sleep-card hidden" id="sleep-card">
+              <div class="meter-head">
+                <span class="meter-label">Засыпает</span>
+                <span class="meter-value" id="sleep-value">0%</span>
+              </div>
+              <div class="meter-track">
+                <div class="meter-fill sleep-fill" id="sleep-fill"></div>
+              </div>
+            </div>
+
+            <div class="hud-buttons">
+              <button id="btn-sound" class="icon-btn" type="button" aria-label="Включить или выключить звук" title="Звук (M)">
+                <span id="sound-icon">♪</span>
+              </button>
+              <button id="btn-quality" class="icon-btn" type="button" aria-label="Переключить качество графики" title="Качество графики (G)">
+                <span id="quality-icon">HQ</span>
+              </button>
+              <button id="btn-menu" class="icon-btn" type="button" aria-label="Меню и помощь" title="Меню (Esc)">
+                <span>☰</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+        <div class="hud-bottom">
+          <div class="controls-ribbon" id="controls-ribbon">
+            <span><kbd>WASD</kbd> идти</span>
+            <span><kbd>ПКМ</kbd> осмотреться</span>
+            <span><kbd>ЛКМ</kbd> взять / согнуть</span>
+            <span><kbd>E</kbd> записка</span>
+            <span><kbd>R</kbd> сбросить позу</span>
+          </div>
+          <div class="prompt-bar" id="prompt-bar" aria-live="polite">
+            <span class="prompt-dot"></span>
+            <span id="prompt-text">Наведи руку на Пупса</span>
+          </div>
+        </div>
+
+        <div id="pointer-ring" class="pointer-ring hidden" aria-hidden="true"></div>
+        <div id="hover-label" class="hover-label hidden" aria-hidden="true"></div>
+      </section>
+
+      <!-- ───── Reading note ───── -->
+      <div id="note-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="note-title">
+        <div class="note-paper">
+          <div class="note-tape" aria-hidden="true"></div>
+          <div class="note-kicker" id="note-kicker">Записка I из III</div>
+          <h2 id="note-title">«Пяточки»</h2>
+          <p id="note-text"></p>
+          <div class="note-actions">
+            <button id="btn-note-close" class="btn btn-ink" type="button">Закрыть <kbd>E</kbd></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ───── Help ───── -->
+      <div id="help-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
+        <div class="sheet">
+          <button id="btn-help-close" class="sheet-close" type="button" aria-label="Закрыть">×</button>
+          <div class="sheet-kicker">Памятка</div>
+          <h2 id="help-title">Как играть</h2>
+          <div class="help-grid">
+            <div>
+              <h3>Десктоп</h3>
+              <ul class="key-list">
+                <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> — ходить по подвалу</li>
+                <li><kbd>ПКМ</kbd> + движение мыши — осмотреться</li>
+                <li><kbd>ЛКМ</kbd> на Пупсе — взять на руки; веди мышью, чтобы поднять и качать</li>
+                <li><kbd>ЛКМ</kbd> на ручке, ножке или голове — потянуть, согнуть, наклонить</li>
+                <li>Движение рукой по животу, щекам или пяточкам <em>без нажатия</em> — щекотка</li>
+                <li><kbd>E</kbd> — прочитать записку рядом</li>
+                <li><kbd>R</kbd> — вернуть ручки, ножки и голову в исходную позу</li>
+                <li><kbd>G</kbd> — качество графики, <kbd>M</kbd> — звук, <kbd>Esc</kbd> — меню</li>
+              </ul>
+            </div>
+            <div>
+              <h3>VR (WebXR)</h3>
+              <ul class="key-list">
+                <li>Нажмите «Играть в гарнитуре» и разрешите сессию.</li>
+                <li>Наведите кисть или контроллер на Пупса и сожмите <kbd>Trigger</kbd> / щипок.</li>
+                <li>Двигайте рукой: торс поднимает и качает Пупса, конечности сгибаются по IK.</li>
+                <li>Поглаживание пальцами по животу и голове щекочет и убаюкивает.</li>
+                <li>Отпустите <kbd>Trigger</kbd> над колыбелью, чтобы уложить Пупса.</li>
+                <li>Стик сенсора — плавное перемещение по комнате.</li>
+              </ul>
+              <h3>Маленькая история</h3>
+              <p class="help-story">
+                Пупсу нужны забота и тёплые руки. Следи за доверием: резкие рывки и падения его пугают, а
+                щекотка, покачивание и записки — успокаивают. Три записки в подвале объяснят, кто оставил его
+                здесь. Финал зависит от того, каким ты довёл Пупса до сна.
+              </p>
+            </div>
+          </div>
+          <p class="content-note">
+            Пупс — винилово-силиконовая кукла-младенец в боди. Всё взаимодействие несексуальное и безопасное:
+            никакой наготы, травм или жестокости.
+          </p>
+        </div>
+      </div>
+
+      <!-- ───── Pause menu ───── -->
+      <div id="pause-menu" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+        <div class="sheet sheet-narrow">
+          <div class="sheet-kicker">Пауза</div>
+          <h2 id="pause-title">Подвал ждёт</h2>
+          <div class="menu-actions">
+            <button id="btn-resume" class="btn btn-primary" type="button">Продолжить</button>
+            <button id="btn-pause-help" class="btn btn-ghost-dark" type="button">Как играть</button>
+            <button id="btn-clear-pose" class="btn btn-ghost-dark" type="button">Сбросить позу Пупса <kbd>R</kbd></button>
+            <button id="btn-restart" class="btn btn-ghost-dark" type="button">Начать заново</button>
+            <button id="btn-pause-sound" class="btn btn-ghost-dark" type="button">Звук: вкл</button>
+            <button id="btn-pause-quality" class="btn btn-ghost-dark" type="button">Графика: высокое</button>
+            <button id="btn-pause-vr" class="btn btn-ghost-dark hidden" type="button">Войти в VR</button>
+          </div>
+          <p class="pause-hint">Прогресс сохраняется до перезагрузки страницы. <kbd>Esc</kbd> — вернуться в игру.</p>
+        </div>
+      </div>
+
+      <!-- ───── Ending ───── -->
+      <div id="ending-screen" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ending-title">
+        <div class="ending-card">
+          <div class="ending-kicker" id="ending-kicker">Финал</div>
+          <h2 id="ending-title">Пупс уснул</h2>
+          <p id="ending-text"></p>
+          <div class="ending-stats">
+            <div><span class="stat-label">Доверие</span><span class="stat-value" id="ending-trust">0</span></div>
+            <div><span class="stat-label">Записки</span><span class="stat-value" id="ending-notes">0 / 3</span></div>
+            <div><span class="stat-label">Время</span><span class="stat-value" id="ending-time">0:00</span></div>
+          </div>
+          <div class="ending-actions">
+            <button id="btn-ending-again" class="btn btn-primary" type="button">Начать заново</button>
+            <button id="btn-ending-stay" class="btn btn-ghost" type="button">Осмотреться</button>
+          </div>
+          <div class="ending-credit">ПУПС · Three.js · WebXR · Blender</div>
+        </div>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -1,0 +1,2008 @@
+import {
+  ACESFilmicToneMapping,
+  BufferGeometry,
+  Clock,
+  Euler,
+  Group,
+  Line,
+  LineBasicMaterial,
+  MathUtils,
+  PCFSoftShadowMap,
+  PerspectiveCamera,
+  Plane,
+  Quaternion,
+  Raycaster,
+  Scene,
+  ShaderMaterial,
+  SRGBColorSpace,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+  Object3D,
+} from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { audio } from '../audio/AudioEngine';
+import { Hud, QualityMode } from '../ui/Hud';
+import { Basement, NoteMarker } from './Basement';
+import { HandRig, orientHand } from './Hands';
+import { GameEvent, GameProgress, LULLABY_SECONDS, NOTES } from './logic';
+import { Pups, PupsAnchor } from './Pups';
+import {
+  clampToRoom,
+  CRADLE,
+  CRADLE_POSITION,
+  DOOR,
+  HOME_TRANSFORM,
+  overCradle,
+  resolvePlayerMove,
+  ROOM,
+  SPAWN,
+  TABLE,
+} from './world';
+
+type Phase = 'loading' | 'title' | 'playing';
+
+interface GrabSession {
+  anchorId: string;
+  mode: 'body' | 'head' | 'limb';
+  planeDistance: number;
+  lastTarget: Vector3;
+  handSpeed: number;
+  fastTime: number;
+  rockDir: number;
+  rockTravel: number;
+  lastFlipAt: number;
+  startedAt: number;
+}
+
+interface XRState {
+  controllers: Object3D[];
+  grips: Object3D[];
+  handSpaces: Object3D[];
+  gripRigs: Array<{ wrap: Group; rig: HandRig; line: Line }>;
+  trackedRigs: HandRig[];
+  connected: [boolean, boolean];
+  selecting: number | null;
+  xrPoint: Vector3;
+  xrHover: PupsAnchor | null;
+  lastTarget: Vector3;
+  prevPoint: Vector3;
+  handSpeed: number;
+  gestureAnchor: PupsAnchor | null;
+}
+
+const CINEMATIC_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null as unknown },
+    uTime: { value: 0 },
+    uGrain: { value: 0.045 },
+    uVignette: { value: 0.5 },
+    uSaturation: { value: 0.98 },
+    uAberration: { value: 0.0016 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uTime;
+    uniform float uGrain;
+    uniform float uVignette;
+    uniform float uSaturation;
+    uniform float uAberration;
+    varying vec2 vUv;
+
+    float hash(vec2 p) {
+      p = fract(p * vec2(123.34, 456.21));
+      p += dot(p, p + 45.32);
+      return fract(p.x * p.y);
+    }
+
+    void main() {
+      vec2 centered = vUv - 0.5;
+      float r2 = dot(centered, centered);
+      vec2 offset = centered * r2 * uAberration * 4.0;
+      vec3 col;
+      col.r = texture2D(tDiffuse, vUv + offset).r;
+      col.g = texture2D(tDiffuse, vUv).g;
+      col.b = texture2D(tDiffuse, vUv - offset).b;
+
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(luma), col, uSaturation);
+      // subtle warm highlights, cool shadows
+      col += vec3(0.018, 0.008, -0.012) * smoothstep(0.35, 0.95, luma);
+      col += vec3(-0.008, 0.0, 0.014) * (1.0 - smoothstep(0.0, 0.35, luma));
+
+      float vig = smoothstep(0.98, 0.28, length(centered * vec2(1.08, 1.0)));
+      col *= mix(1.0, vig, uVignette);
+
+      float grain = hash(vUv * vec2(1920.0, 1080.0) + fract(uTime) * 431.0) - 0.5;
+      col += grain * uGrain;
+
+      gl_FragColor = vec4(max(col, 0.0), 1.0);
+    }
+  `,
+};
+
+function approach(current: number, target: number, speed: number, dt: number): number {
+  return MathUtils.lerp(current, target, 1 - Math.exp(-speed * dt));
+}
+
+export class Game {
+  readonly progress = new GameProgress();
+  readonly hud: Hud;
+  readonly pups = new Pups();
+  readonly basement = new Basement();
+
+  private readonly renderer: WebGLRenderer;
+  private readonly scene = new Scene();
+  private readonly camera: PerspectiveCamera;
+  private readonly playerRig = new Group();
+  private readonly composer: EffectComposer;
+  private readonly bloom: UnrealBloomPass;
+  private readonly cinematic: ShaderPass;
+  private readonly clock = new Clock();
+
+  private phase: Phase = 'loading';
+  private canVR = false;
+  private vrChecked = false;
+  private xrStartFromTitle = false;
+
+  // player / desktop camera
+  private playerPos = new Vector3(SPAWN.x, 0, SPAWN.z);
+  private yaw: number = SPAWN.yaw;
+  private pitch: number = SPAWN.pitch;
+  private readonly keys = new Set<string>();
+  private bobTime = 0;
+  private visualTime = 0;
+  private elapsedRun = 0;
+
+  // pointer
+  private readonly pointerNdc = new Vector2(0, 0);
+  private readonly pointerClient = new Vector2(0, 0);
+  private pointerInside = false;
+  private looking = false;
+  private lastLookX = 0;
+  private lastLookY = 0;
+  private activeHand: 'R' | 'L' = 'R';
+  private readonly hands: Record<'R' | 'L', HandRig>;
+  private readonly handVisualPos: Record<'R' | 'L', Vector3>;
+  private readonly handVisualQuat: Record<'R' | 'L', Quaternion>;
+  private readonly handTargetPos: Record<'R' | 'L', Vector3>;
+  private readonly handTargetQuat: Record<'R' | 'L', Quaternion>;
+  private readonly handCurl: Record<'R' | 'L', number>;
+  private hoverAnchor: PupsAnchor | null = null;
+  private hoverPoint = new Vector3();
+  private hoverNote: NoteMarker | null = null;
+  private hasHover = false;
+  private hoverPickDistance = 0;
+  private prevGesturePoint = new Vector3();
+  private hasPrevGesturePoint = false;
+  private gestureSpeed = 0;
+  private grab: GrabSession | null = null;
+  private readonly raycaster = new Raycaster();
+  private readonly dragPlane = new Plane();
+  private lastTrust = 40;
+
+  // camera shake
+  private shakeTime = 0;
+  private shakeDuration = 0;
+  private shakeIntensity = 0;
+
+  // ending
+  private endingAt: number | null = null;
+  private endingShown = false;
+  private endingSummary: { variant: 'warm' | 'bitter'; trust: number; notesRead: number; notesTotal: number; elapsedSeconds: number } | null = null;
+
+  // quality / audio
+  private quality: QualityMode = 'high';
+  private muted = false;
+  private audioUnlocked = false;
+  private lampOverride: number | null = null;
+
+  // XR
+  private xrActive = false;
+  private xr: XRState | null = null;
+  private xrSaved: { x: number; z: number; yaw: number; pitch: number } | null = null;
+
+  // reusable maths
+  private readonly _v1 = new Vector3();
+  private readonly _v2 = new Vector3();
+  private readonly _v3 = new Vector3();
+  private readonly _v4 = new Vector3();
+  private readonly _v5 = new Vector3();
+  private readonly _q1 = new Quaternion();
+  private readonly _q2 = new Quaternion();
+  private readonly _e1 = new Euler();
+
+  constructor(container: HTMLElement) {
+    const canvasHost = container;
+    this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false });
+    this.renderer.setClearColor(0x070806, 1);
+    this.renderer.outputColorSpace = SRGBColorSpace;
+    this.renderer.toneMapping = ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFSoftShadowMap;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    canvasHost.appendChild(this.renderer.domElement);
+    this.renderer.domElement.setAttribute('aria-label', 'Сцена подвала с Пупсом');
+    this.renderer.domElement.tabIndex = 0;
+
+    this.scene.background = null;
+    this.camera = new PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.03, 60);
+    this.camera.position.set(0, SPAWN.eyeHeight, 0);
+    this.playerRig.add(this.camera);
+    this.scene.add(this.playerRig);
+
+    this.scene.add(this.pups.root);
+    this.scene.add(this.basement.root);
+    this.pups.callbacks = {
+      onBodyCarryStart: (wasInCradle) => this.onBodyCarryStart(wasInCradle),
+      onBodyRelease: (placed, dropHeight) => this.onBodyRelease(placed, dropHeight),
+      onLanded: (hard) => this.onPupsLanded(hard),
+    };
+
+    // 3D desktop hands
+    this.hands = { R: new HandRig('R'), L: new HandRig('L') };
+    this.handVisualPos = { R: new Vector3(), L: new Vector3() };
+    this.handVisualQuat = { R: new Quaternion(), L: new Quaternion() };
+    this.handTargetPos = { R: new Vector3(), L: new Vector3() };
+    this.handTargetQuat = { R: new Quaternion(), L: new Quaternion() };
+    this.handCurl = { R: 0.24, L: 0.25 };
+    for (const rig of Object.values(this.hands)) {
+      rig.root.visible = false;
+      this.scene.add(rig.root);
+    }
+
+    // postprocessing
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.composer.setSize(window.innerWidth, window.innerHeight);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new Vector2(window.innerWidth, window.innerHeight), 0.3, 0.6, 0.82);
+    this.composer.addPass(this.bloom);
+    this.cinematic = new ShaderPass(CINEMATIC_SHADER as never);
+    this.composer.addPass(this.cinematic);
+    this.composer.addPass(new OutputPass());
+
+    this.loadQualityFromUrl();
+
+    this.hud = new Hud({
+      onStart: () => void this.handleStart(),
+      onVR: () => void this.enterVR(),
+      onHelpOpen: () => this.hud.openHelp(),
+      onHelpClose: () => this.hud.closeHelp(),
+      onPause: () => this.openPause(),
+      onResume: () => this.closePause(),
+      onRestart: () => this.restartRun(),
+      onClearPose: () => {
+        this.closePause();
+        this.clearPose(false);
+      },
+      onSoundToggle: () => this.toggleSound(),
+      onQualityToggle: () => this.toggleQuality(),
+      onNoteClose: () => this.closeNote(),
+      onEndingStay: () => this.stayAfterEnding(),
+    });
+
+    this.bindInput();
+    this.setupXR();
+    this.applyQuality();
+    window.addEventListener('resize', () => this.onResize());
+  }
+
+  // ─────────────────────────── init ───────────────────────────
+
+  async init(): Promise<void> {
+    this.hud.setBoot(0.08, 'Пробуждаем подвал…');
+    await this.basement.load(`${import.meta.env.BASE_URL}models/basement.glb`);
+    this.hud.setBoot(0.5, 'Распутываем провода и включаем лампу…');
+    await this.pups.load(`${import.meta.env.BASE_URL}models/pups.glb`);
+    this.hud.setBoot(0.86, 'Укладываем Пупса на стол…');
+    this.pups.setCamera(this.camera);
+    this.hud.setBoot(0.95, 'Последний штрих — пыль в луче света…');
+
+    // VR capability probe
+    try {
+      const xr = (navigator as Navigator & { xr?: XRSystem }).xr;
+      this.canVR = xr ? await xr.isSessionSupported('immersive-vr').catch(() => false) : false;
+    } catch {
+      this.canVR = false;
+    }
+    this.vrChecked = true;
+    this.hud.setVRAvailable(this.canVR);
+
+    this.phase = 'title';
+    this.setupTitleCamera();
+    this.updateTitleCamera(0);
+
+    this.exposeDebugApi();
+    this.renderer.setAnimationLoop((time) => this.frame(time));
+    this.hud.finishBoot();
+    this.hud.showTitle(this.canVR);
+    this.hud.setMuted(this.muted);
+    this.hud.setQuality(this.quality);
+
+    if (new URLSearchParams(window.location.search).has('autostart')) {
+      await this.handleStart();
+    }
+  }
+
+  private bindInput(): void {
+    const canvas = this.renderer.domElement;
+    window.addEventListener('keydown', (e) => this.onKeyDown(e));
+    window.addEventListener('keyup', (e) => this.onKeyUp(e));
+    window.addEventListener('blur', () => this.onBlur());
+    window.addEventListener('pointermove', (e) => this.onPointerMove(e));
+    window.addEventListener('pointerup', (e) => this.onPointerUp(e));
+    canvas.addEventListener('pointerdown', (e) => this.onPointerDown(e));
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('pointerleave', () => {
+      if (!this.grab && !this.looking) {
+        this.pointerInside = false;
+      }
+    });
+    canvas.addEventListener('pointerenter', () => {
+      this.pointerInside = true;
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.onBlur();
+    });
+  }
+
+  // ─────────────────────────── quality / sound ───────────────────────────
+
+  private loadQualityFromUrl(): void {
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get('quality');
+    if (q === 'low') this.quality = 'low';
+    else if (q === 'high') this.quality = 'high';
+  }
+
+  private applyQuality(): void {
+    const high = this.quality === 'high';
+    const dpr = high ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+    this.renderer.setPixelRatio(dpr);
+    this.composer.setPixelRatio(dpr);
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.composer.setSize(window.innerWidth, window.innerHeight);
+    this.bloom.enabled = high;
+    this.bloom.strength = 0.3;
+    this.cinematic.uniforms.uGrain.value = high ? 0.045 : 0.03;
+    this.basement.setQuality(high);
+    this.hud.setQuality(this.quality);
+  }
+
+  private toggleQuality(): void {
+    this.quality = this.quality === 'high' ? 'low' : 'high';
+    this.applyQuality();
+    this.hud.toast(this.quality === 'high' ? 'Графика: высокое качество' : 'Графика: низкое качество', 'info', 1800);
+  }
+
+  private toggleSound(): void {
+    this.muted = !this.muted;
+    audio.setMuted(this.muted);
+    this.hud.setMuted(this.muted);
+    if (!this.muted) void this.unlockAudio();
+  }
+
+  private async unlockAudio(): Promise<void> {
+    if (this.audioUnlocked) return;
+    try {
+      await audio.unlock();
+      this.audioUnlocked = true;
+      audio.setMuted(this.muted);
+    } catch {
+      // audio is optional; the scene stays playable silently
+    }
+  }
+
+  // ─────────────────────────── game flow ───────────────────────────
+
+  private async handleStart(): Promise<void> {
+    await this.unlockAudio();
+    audio.startAmbient();
+    this.beginPlayingState();
+  }
+
+  private beginPlayingState(): void {
+    this.resetRun();
+    this.phase = 'playing';
+    this.hud.enterGame(this.canVR);
+  }
+
+  private resetRun(): void {
+    this.progress.reset();
+    this.lastTrust = this.progress.trust;
+    this.pups.resetAll();
+    this.basement.restoreNotes();
+    this.basement.setDoorTarget(false);
+    this.basement.setLampLevel(1);
+    this.basement.setCradleHighlight(false);
+    this.lampOverride = null;
+    this.endingAt = null;
+    this.endingShown = false;
+    this.endingSummary = null;
+    this.grab = null;
+    this.hoverAnchor = null;
+    this.hoverNote = null;
+    this.hasHover = false;
+    this.hasPrevGesturePoint = false;
+    this.shakeTime = 0;
+    this.shakeDuration = 0;
+    this.elapsedRun = 0;
+    this.keys.clear();
+    this.looking = false;
+    this.activeHand = 'R';
+    this.stopMusic();
+    this.hud.hideEnding();
+    this.hud.closeNote();
+    this.hud.closePause();
+    this.hud.closeHelp();
+    this.hud.clearToasts();
+    this.hud.setXRActive(false);
+
+    this.playerPos.set(SPAWN.x, 0, SPAWN.z);
+    this.yaw = SPAWN.yaw;
+    this.pitch = SPAWN.pitch;
+    this.playerRig.position.set(this.playerPos.x, 0, this.playerPos.z);
+    this.camera.position.set(0, SPAWN.eyeHeight, 0);
+    this.camera.quaternion.setFromEuler(this._e1.set(this.pitch, this.yaw, 0, 'YXZ'));
+    this.camera.fov = 64;
+    this.camera.updateProjectionMatrix();
+    this.prevGesturePoint.set(0, 0, 0);
+    if (this.basement.loaded) {
+      this.basement.setLampLevel(1);
+    }
+  }
+
+  private stopMusic(): void {
+    audio.stopMusicBox();
+    audio.stopHeartbeat();
+  }
+
+  private restartRun(): void {
+    audio.startAmbient();
+    this.resetRun();
+    this.phase = 'playing';
+    this.hud.enterGame(this.canVR);
+    audio.startAmbient();
+  }
+
+  private openPause(): void {
+    if (this.phase !== 'playing') return;
+    if (this.hud.isEndingOpen || this.hud.isNoteOpen || this.hud.isHelpOpen) return;
+    if (this.grab) this.endActiveGrab();
+    this.keys.clear();
+    this.looking = false;
+    this.hud.openPause();
+  }
+
+  private closePause(): void {
+    this.hud.closePause();
+    this.keys.clear();
+  }
+
+  private stayAfterEnding(): void {
+    this.hud.hideEnding();
+    if (this.phase !== 'playing') return;
+    this.hud.enterGame(this.canVR);
+    this.keys.clear();
+    this.grab = null;
+    this.hoverAnchor = null;
+    this.hoverNote = null;
+    this.activeHand = 'R';
+  }
+
+  private closeNote(): void {
+    this.hud.closeNote();
+    this.keys.clear();
+  }
+
+  private readNote(id: string): void {
+    if (this.phase !== 'playing' || this.grab || this.hud.isPaused) return;
+    const note = this.progress.readNote(id);
+    if (!note) return;
+    this.basement.markNoteCollected(id);
+    audio.playSfx('paper', { volume: 0.8 });
+    const index = NOTES.findIndex((n) => n.id === id);
+    if (!this.xrActive) {
+      this.hud.openNote(note, Math.max(0, index));
+      this.hasHover = false;
+      this.hoverAnchor = null;
+      this.hoverNote = null;
+    }
+    this.processProgressEvents();
+  }
+
+  private nearestNote(): NoteMarker | null {
+    let best: NoteMarker | null = null;
+    let bestD = 2.25;
+    const px = this.xrActive ? this.playerRig.position.x : this.playerPos.x;
+    const pz = this.xrActive ? this.playerRig.position.z : this.playerPos.z;
+    for (const n of this.basement.notes) {
+      if (n.collected) continue;
+      const d = Math.hypot(n.mesh.position.x - px, n.mesh.position.z - pz);
+      if (d < bestD) {
+        bestD = d;
+        best = n;
+      }
+    }
+    return best;
+  }
+
+  private clearPose(showToast = true): void {
+    if (this.phase !== 'playing') return;
+    if (this.pups.isCarried || this.pups.isGrabbing) {
+      if (showToast) this.hud.toast('Сначала опусти Пупса', 'info', 1800);
+      return;
+    }
+    this.pups.clearPose();
+    if (showToast) this.hud.toast('Ручки, ножки и голова Пупса возвращены в исходную позу', 'info', 2200);
+  }
+
+  private onBodyCarryStart(wasInCradle: boolean): void {
+    this.progress.beginCarry(wasInCradle);
+    this.pups.react('surprise');
+    this.basement.setCradleHighlight(true);
+    this.basement.flickerBurst(0.35);
+    audio.playSfx('grab', { volume: 0.6 });
+    if (wasInCradle && this.endingAt !== null) {
+      this.endingAt = null;
+    }
+    this.processProgressEvents();
+  }
+
+  private onBodyRelease(placed: boolean, dropHeight: number): void {
+    this.progress.endCarry(placed, dropHeight);
+    this.basement.setCradleHighlight(false);
+    if (placed) {
+      audio.playSfx('coo', { volume: 0.6 });
+    } else if (dropHeight <= 0.2) {
+      audio.playSfx('release', { volume: 0.5 });
+    }
+    this.processProgressEvents();
+  }
+
+  private onPupsLanded(hard: boolean): void {
+    audio.playSfx('thud', { volume: hard ? 0.95 : 0.5 });
+    this.basement.flickerBurst(hard ? 0.8 : 0.3);
+    if (hard) this.addShake(0.45, 0.55);
+  }
+
+  private addShake(intensity: number, duration: number): void {
+    if (intensity >= this.shakeIntensity || this.shakeTime >= this.shakeDuration) {
+      this.shakeIntensity = intensity;
+      this.shakeDuration = duration;
+      this.shakeTime = duration;
+    }
+  }
+
+  private processProgressEvents(): void {
+    const events = this.progress.drainEvents();
+    for (const event of events) this.handleEvent(event);
+    const snap = this.progress.snapshot();
+    if (snap.trust !== this.lastTrust) {
+      const diff = snap.trust - this.lastTrust;
+      if (!events.some((e) => e.type === 'note')) {
+        this.hud.bumpTrust(diff >= 0 ? 'good' : 'bad');
+      }
+      this.lastTrust = snap.trust;
+    }
+  }
+
+  private handleEvent(event: GameEvent): void {
+    switch (event.type) {
+      case 'objective':
+        this.hud.pulseObjective();
+        this.hud.toast(`Готово: ${event.def.doneText}`, 'good', 3200);
+        if (event.index >= 2) audio.playSfx('success', { volume: 0.55 });
+        break;
+      case 'toast':
+        this.hud.toast(event.text, event.tone, 4200);
+        break;
+      case 'coo':
+        audio.playSfx('coo', { volume: 0.75 });
+        break;
+      case 'giggle':
+        this.pups.react('giggle');
+        audio.playSfx('giggle', { volume: 0.9 });
+        this.hud.toast('Пупс заливисто смеётся!', 'good', 2400);
+        this.basement.flickerBurst(0.3);
+        break;
+      case 'cry':
+        this.pups.react('cry');
+        audio.playSfx('cry', { volume: 0.9 });
+        this.basement.flickerBurst(1.3);
+        this.addShake(0.3, 0.45);
+        break;
+      case 'sleep':
+        this.onSleep();
+        break;
+      case 'ending':
+        this.endingSummary = {
+          variant: event.variant,
+          trust: this.progress.snapshot().trust,
+          notesRead: this.progress.notesRead.size,
+          notesTotal: NOTES.length,
+          elapsedSeconds: this.elapsedRun,
+        };
+        break;
+      case 'note':
+        this.hud.bumpTrust('good');
+        break;
+      case 'carry-start':
+      case 'carry-end':
+        break;
+    }
+    void LULLABY_SECONDS;
+  }
+
+  private onSleep(): void {
+    this.pups.setAsleep(true);
+    this.grab = null;
+    this.hoverAnchor = null;
+    this.basement.setCradleHighlight(false);
+    this.basement.setDoorTarget(true);
+    this.basement.flickerBurst(0.8);
+    this.lampOverride = 0.36;
+    audio.playSfx('success', { volume: 0.5 });
+    audio.startMusicBox();
+    audio.stopHeartbeat();
+    this.endingAt = this.visualTime + 5.2;
+    this.endingShown = false;
+  }
+
+  // ─────────────────────────── events ───────────────────────────
+
+  private onBlur(): void {
+    this.keys.clear();
+    this.looking = false;
+    if (this.grab) this.endActiveGrab();
+  }
+
+  private onPointerMove(e: PointerEvent): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerClient.set(e.clientX, e.clientY);
+    this.pointerNdc.set(
+      ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+      -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+    );
+    this.pointerInside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
+    if (this.looking) {
+      const dx = e.clientX - this.lastLookX;
+      const dy = e.clientY - this.lastLookY;
+      this.lastLookX = e.clientX;
+      this.lastLookY = e.clientY;
+      const sens = 0.0032;
+      this.yaw -= dx * sens;
+      this.pitch = MathUtils.clamp(this.pitch - dy * sens * 0.9, -1.15, 0.62);
+    }
+  }
+
+  private onPointerDown(e: PointerEvent): void {
+    if (this.phase !== 'playing' || this.xrActive || this.hud.isModalOpen || this.hud.isPaused) return;
+    if (this.progress.asleep) return;
+    if (e.button === 2) {
+      this.looking = true;
+      this.lastLookX = e.clientX;
+      this.lastLookY = e.clientY;
+      return;
+    }
+    if (e.button !== 0) return;
+    // refresh pointer position from the event (pointermove may not have fired on touch input)
+    this.onPointerMove(e);
+    if (this.grab) return;
+    void this.unlockAudio();
+    if (this.hoverNote) {
+      const d = this.cameraWorldPos(this._v2).distanceTo(this.hoverNote.mesh.position);
+      if (d <= 3.4) {
+        this.readNote(this.hoverNote.id);
+        return;
+      }
+    }
+    // Re-pick for grab (exclude tickle-only anchors).
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const grabPick = this.pups.pick(this.raycaster.ray, true);
+    if (grabPick) {
+      const dist = this.cameraWorldPos(this._v2).distanceTo(grabPick.point);
+      if (dist > 3.2) {
+        this.hud.toast('Подойди ближе к Пупсу', 'info', 1600);
+        return;
+      }
+      this.startGrab(grabPick.anchor, grabPick.point);
+    }
+  }
+
+  private onPointerUp(e: PointerEvent): void {
+    if (e.button === 2) {
+      this.looking = false;
+      return;
+    }
+    if (e.button === 0 && this.grab) {
+      this.endActiveGrab();
+    }
+  }
+
+  private onKeyDown(e: KeyboardEvent): void {
+    const code = e.code;
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(code)) {
+      if (this.phase === 'playing' && !this.hud.isModalOpen) e.preventDefault();
+    }
+    if (e.repeat) return;
+    if (code === 'Escape') {
+      e.preventDefault();
+      this.handleEscape();
+      return;
+    }
+    if (this.phase !== 'playing' || this.xrActive) {
+      if (code === 'KeyM') this.toggleSound();
+      return;
+    }
+    if (this.hud.isModalOpen) {
+      if (code === 'KeyE' && this.hud.isNoteOpen) this.closeNote();
+      else if (code === 'KeyH' || code === 'F1') this.hud.closeHelp();
+      return;
+    }
+    this.keys.add(code);
+    switch (code) {
+      case 'KeyE':
+        this.handleInteract();
+        break;
+      case 'KeyR':
+        this.clearPose(true);
+        break;
+      case 'KeyG':
+        this.toggleQuality();
+        break;
+      case 'KeyM':
+        this.toggleSound();
+        break;
+      case 'KeyH':
+      case 'F1':
+        this.hud.openHelp();
+        this.keys.clear();
+        break;
+      case 'Tab':
+      case 'KeyQ':
+        if (!this.grab && !this.pups.isCarried) {
+          this.activeHand = this.activeHand === 'R' ? 'L' : 'R';
+          this.hud.toast(this.activeHand === 'R' ? 'Активная рука: правая' : 'Активная рука: левая', 'info', 1400);
+        }
+        break;
+    }
+  }
+
+  private onKeyUp(e: KeyboardEvent): void {
+    this.keys.delete(e.code);
+  }
+
+  private handleEscape(): void {
+    if (this.hud.isNoteOpen) {
+      this.closeNote();
+      return;
+    }
+    if (this.hud.isHelpOpen) {
+      this.hud.closeHelp();
+      return;
+    }
+    if (this.hud.isPaused) {
+      this.closePause();
+      return;
+    }
+    if (this.hud.isEndingOpen) {
+      return;
+    }
+    if (this.phase === 'playing' && !this.xrActive) {
+      this.openPause();
+    }
+  }
+
+  private handleInteract(): void {
+    if (this.phase !== 'playing' || this.grab || this.progress.asleep) return;
+    if (this.hoverNote) {
+      this.readNote(this.hoverNote.id);
+      return;
+    }
+    const near = this.nearestNote();
+    if (near) this.readNote(near.id);
+  }
+
+  // ─────────────────────────── grabbing ───────────────────────────
+
+  private startGrab(anchor: PupsAnchor, point: Vector3): void {
+    if (!this.pups.beginGrab(anchor.id, point)) return;
+    const planeDistance = MathUtils.clamp(this.cameraWorldPos(this._v2).distanceTo(point), 0.42, 2.3);
+    this.grab = {
+      anchorId: anchor.id,
+      mode: anchor.kind === 'torso' ? 'body' : anchor.kind === 'head' ? 'head' : 'limb',
+      planeDistance,
+      lastTarget: point.clone(),
+      handSpeed: 0,
+      fastTime: 0,
+      rockDir: 0,
+      rockTravel: 0,
+      lastFlipAt: 0,
+      startedAt: this.visualTime,
+    };
+    audio.playSfx('grab', { volume: 0.45, pitch: 1.05 });
+    this.hoverAnchor = null;
+    this.hoverNote = null;
+    this.hasHover = false;
+    this.hasPrevGesturePoint = false;
+  }
+
+  private endActiveGrab(): void {
+    if (!this.grab) return;
+    this.grab = null;
+    this.pups.endGrab();
+    this.hasPrevGesturePoint = false;
+    audio.playSfx('release', { volume: 0.35 });
+    this.processProgressEvents();
+  }
+
+  private limitTargetMovement(from: Vector3, to: Vector3, maxSpeed: number, dt: number): Vector3 {
+    this._v5.copy(to).sub(from);
+    const maxDist = maxSpeed * Math.max(dt, 1 / 120);
+    const len = this._v5.length();
+    if (len > maxDist) this._v5.multiplyScalar(maxDist / len);
+    return to.copy(from).add(this._v5);
+  }
+
+  /** Feed a hand target to the current grab, detecting rocking and roughness. */
+  private feedGrab(target: Vector3, dt: number): void {
+    const grab = this.grab;
+    if (!grab) return;
+    const step = Math.max(dt, 1 / 120);
+    clampToRoom(target, 0.16);
+    const maxSpeed = grab.mode === 'body' ? 3.4 : 3.0;
+    this.limitTargetMovement(grab.lastTarget, target, maxSpeed, step);
+    const move = this._v1.copy(target).sub(grab.lastTarget);
+    const speed = move.length() / step;
+    grab.handSpeed = approach(grab.handSpeed, speed, 14, step);
+    grab.lastTarget.copy(target);
+    this.pups.dragGrab(target);
+
+    if (grab.mode === 'body' && this.pups.bodyLifted) {
+      // lateral motion relative to the viewer drives the rocking interaction
+      this.camera.getWorldQuaternion(this._q1);
+      const right = this._v2.set(1, 0, 0).applyQuaternion(this._q1);
+      const lateral = move.dot(right);
+      const lateralRate = Math.abs(lateral) / step;
+      if (Math.abs(lateral) > 0.0006 && lateralRate > 0.04 && lateralRate < 1.9) {
+        const dir = Math.sign(lateral);
+        if (grab.rockDir === 0) {
+          grab.rockDir = dir;
+          grab.rockTravel = Math.abs(lateral);
+        } else if (dir === grab.rockDir) {
+          grab.rockTravel += Math.abs(lateral);
+        } else {
+          if (grab.rockTravel >= 0.032 && this.visualTime - grab.lastFlipAt > 0.16) {
+            grab.lastFlipAt = this.visualTime;
+            grab.rockTravel = Math.abs(lateral);
+            grab.rockDir = dir;
+            this.progress.rockHalfCycle();
+            this.processProgressEvents();
+          } else {
+            grab.rockDir = dir;
+            grab.rockTravel = Math.abs(lateral);
+          }
+        }
+      }
+      if (grab.handSpeed > 2.25) grab.fastTime += step;
+      else grab.fastTime = Math.max(0, grab.fastTime - step * 2);
+      if (grab.fastTime > 0.07) {
+        grab.fastTime = 0;
+        if (this.progress.rough()) this.processProgressEvents();
+      }
+    } else if (grab.mode !== 'body') {
+      if (grab.handSpeed > 2.45) grab.fastTime += step;
+      else grab.fastTime = Math.max(0, grab.fastTime - step * 2);
+      if (grab.fastTime > 0.12) {
+        grab.fastTime = 0;
+        if (this.progress.rough()) this.processProgressEvents();
+      }
+    }
+  }
+
+  // ─────────────────────────── desktop interaction ───────────────────────────
+
+  private updatePlayer(dt: number): void {
+    const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
+    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const turn = (this.keys.has('ArrowLeft') ? 1 : 0) - (this.keys.has('ArrowRight') ? 1 : 0);
+    const tilt = (this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('ArrowDown') ? 1 : 0);
+    if (turn !== 0) this.yaw += turn * dt * 1.9;
+    if (tilt !== 0) this.pitch = MathUtils.clamp(this.pitch + tilt * dt * 1.3, -1.15, 0.62);
+
+    let moveX = 0;
+    let moveZ = 0;
+    if (forward !== 0 || strafe !== 0) {
+      const sin = Math.sin(this.yaw);
+      const cos = Math.cos(this.yaw);
+      const fx = -sin;
+      const fz = -cos;
+      const rx = cos;
+      const rz = -sin;
+      moveX = fx * forward + rx * strafe;
+      moveZ = fz * forward + rz * strafe;
+      const len = Math.hypot(moveX, moveZ) || 1;
+      moveX /= len;
+      moveZ /= len;
+    }
+    const speed = 1.9;
+    const nx = this.playerPos.x + moveX * speed * dt;
+    const nz = this.playerPos.z + moveZ * speed * dt;
+    const resolved = resolvePlayerMove(this.playerPos.x, this.playerPos.z, nx, nz);
+    this.playerPos.x = resolved.x;
+    this.playerPos.z = resolved.z;
+
+    const moving = forward !== 0 || strafe !== 0;
+    if (moving) this.bobTime += dt * 7.2;
+    const bob = moving ? Math.sin(this.bobTime) * 0.014 : 0;
+    this.playerRig.position.set(this.playerPos.x, 0, this.playerPos.z);
+    this.camera.position.set(0, SPAWN.eyeHeight + bob, 0);
+    this.camera.quaternion.setFromEuler(this._e1.set(this.pitch, this.yaw, 0, 'YXZ'));
+  }
+
+  private setupTitleCamera(): void {
+    this.playerRig.position.set(0, 0, 0);
+    this.camera.fov = 58;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private updateTitleCamera(t: number): void {
+    const x = 0.82 + Math.sin(t * 0.085) * 0.12;
+    const z = 2.08 + Math.cos(t * 0.06) * 0.07;
+    const y = 1.46 + Math.sin(t * 0.12) * 0.035;
+    this.camera.position.set(x, y, z);
+    this.camera.lookAt(-0.82, 0.93, -0.45);
+  }
+
+  private cameraWorldPos(out = new Vector3()): Vector3 {
+    return this.camera.getWorldPosition(out);
+  }
+
+  private cameraBasis(): { camPos: Vector3; camDir: Vector3; camRight: Vector3; camUp: Vector3; camQ: Quaternion } {
+    this.camera.getWorldPosition(this._v1);
+    this.camera.getWorldQuaternion(this._q1); // do not keep: consumed immediately by caller copy
+    const camPos = this._v4.copy(this._v1);
+    const camQ = this._q2.copy(this._q1);
+    const camDir = new Vector3(0, 0, -1).applyQuaternion(camQ);
+    const camRight = new Vector3(1, 0, 0).applyQuaternion(camQ);
+    const camUp = new Vector3(0, 1, 0).applyQuaternion(camQ);
+    return { camPos, camDir, camRight, camUp, camQ };
+  }
+
+  private updateDesktop(dt: number): void {
+    const active = this.phase === 'playing' && !this.hud.isModalOpen && !this.hud.isPaused && !this.xrActive;
+    const rigs = Object.values(this.hands);
+    if (!active) {
+      for (const rig of rigs) rig.root.visible = false;
+      this.hud.setPointerVisible(false);
+      this.hud.setHoverLabel(null);
+      this.hoverAnchor = null;
+      this.hoverNote = null;
+      this.hasHover = false;
+      return;
+    }
+
+    this.updatePlayer(dt);
+    const camBasis = this.cameraBasis();
+    const { camPos, camDir, camRight, camUp } = camBasis;
+    const ray = this.raycaster.ray;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+    if (this.grab) {
+      const planePoint = this._v2.copy(camPos).addScaledVector(camDir, this.grab.planeDistance);
+      this.dragPlane.setFromNormalAndCoplanarPoint(camDir, planePoint);
+      const hit = ray.intersectPlane(this.dragPlane, this._v3);
+      if (hit) {
+        const dist = hit.distanceTo(camPos);
+        if (dist > 0.3 && dist < 2.6) {
+          this.feedGrab(hit, dt);
+        }
+      }
+      this.hoverAnchor = null;
+      this.hoverNote = null;
+      this.hasHover = false;
+      this.hud.setPointer(this.pointerClient.x, this.pointerClient.y, true, this.progress.trust < 25);
+      this.hud.setHoverLabel(this.grabLabel(), this.pointerClient.x, this.pointerClient.y);
+      this.updateDesktopHandsWhileGrabbing(dt, camBasis, this.grab.lastTarget);
+      this.updatePromptWhileGrabbing();
+      return;
+    }
+
+    // Hover detection
+    const noteHit = this.basement.pickNote(this.raycaster);
+    const anchorPick = this.pups.pick(ray, false);
+    const grabPick = this.pups.pick(ray, true);
+    const babyDist = this.cameraWorldPos(this._v2).distanceTo(this.pups.root.position);
+    const inReach = babyDist < 2.55 || this.pups.isCarried;
+    const hoverPick = anchorPick && inReach ? anchorPick : null;
+    const hoverNote = noteHit && this.cameraWorldPos(this._v2).distanceTo(noteHit.mesh.position) < 3.6 ? noteHit : null;
+
+    this.hoverAnchor = hoverPick?.anchor ?? null;
+    this.hoverPickDistance = hoverPick?.distance ?? 0;
+    this.hoverNote = hoverNote;
+    let gestureAnchor: PupsAnchor | null = null;
+    let gesturePoint = new Vector3();
+    if (hoverPick) {
+      const p = hoverPick.point;
+      gestureAnchor = hoverPick.anchor;
+      gesturePoint.copy(p);
+      this.hasHover = true;
+      this.hoverPoint.copy(p);
+    } else if (hoverNote) {
+      gesturePoint.copy(hoverNote.mesh.position);
+      this.hasHover = false;
+    } else {
+      this.hasHover = false;
+      this.hoverPoint.copy(ray.origin).addScaledVector(ray.direction, 0.85);
+      gesturePoint.copy(this.hoverPoint);
+      // default hand point roughly in front, keep it above the floor
+      if (this.hoverPoint.y < 0.5) this.hoverPoint.y = 0.5;
+    }
+
+    // Gesture speed
+    const step = Math.max(dt, 1 / 120);
+    if (this.hasPrevGesturePoint) {
+      const instSpeed = gesturePoint.distanceTo(this.prevGesturePoint) / step;
+      this.gestureSpeed = approach(this.gestureSpeed, Math.min(instSpeed, 4), 16, step);
+    } else {
+      this.gestureSpeed = 0;
+      this.hasPrevGesturePoint = true;
+    }
+    this.prevGesturePoint.copy(gesturePoint);
+
+    // Tickle / touch / lullaby (only when not carrying and not asleep)
+    if (!this.progress.asleep && !this.pups.isCarried) {
+      if (gestureAnchor) {
+        this.progress.touch(dt);
+        if (gestureAnchor.tickleZone) {
+          if (this.pups.isInCradle) {
+            const soothing = this.gestureSpeed > 0.04 && this.gestureSpeed < 2.2 ? MathUtils.clamp(this.gestureSpeed / 0.45, 0, 1) : 0;
+            this.progress.lullaby(dt, soothing);
+          } else {
+            const intensity = this.gestureSpeed > 0.05 && this.gestureSpeed < 1.8 ? MathUtils.clamp(this.gestureSpeed / 0.5, 0, 1) : 0;
+            this.progress.tickle(dt, intensity);
+          }
+        } else {
+          if (this.pups.isInCradle) this.progress.lullaby(dt, 0);
+          else this.progress.tickle(dt, 0);
+        }
+      } else {
+        if (this.pups.isInCradle) this.progress.lullaby(dt, 0);
+        else this.progress.tickle(dt, 0);
+      }
+      this.processProgressEvents();
+    }
+
+    // Hover ring/label/prompt
+    const onInteractive = !!(hoverPick || hoverNote);
+    this.hud.setPointer(this.pointerClient.x, this.pointerClient.y, onInteractive || this.pointerNdc.lengthSq() > 0, false);
+    if (hoverNote) {
+      const idx = Math.max(0, NOTES.findIndex((n) => n.id === hoverNote.id));
+      this.hud.setHoverLabel(`Записка ${['I', 'II', 'III'][idx] ?? ''} · [E]`, this.pointerClient.x, this.pointerClient.y);
+    } else if (hoverPick) {
+      const a = hoverPick.anchor;
+      const label = a.kind === 'torso' ? 'Пупс · взять' : a.kind === 'head' ? 'Голова · наклонить' : a.label + ' · потянуть';
+      this.hud.setHoverLabel(label, this.pointerClient.x, this.pointerClient.y);
+    } else {
+      this.hud.setHoverLabel(null);
+    }
+    this.updatePrompt(hoverPick?.anchor ?? null, hoverNote, inReach);
+
+    // Desktop hands
+    for (const rig of rigs) rig.root.visible = true;
+    this.updateDesktopHands(dt, camBasis, hoverPick, hoverNote, gesturePoint);
+    void grabPick;
+  }
+
+  private updatePrompt(hover: PupsAnchor | null, note: NoteMarker | null, inReach: boolean): void {
+    const snap = this.progress.snapshot();
+    if (snap.asleep) {
+      this.hud.setPrompt('Пупс уснул. Дверь открыта — можно осмотреться или начать заново.', 'active');
+      return;
+    }
+    if (note) {
+      const d = this.cameraWorldPos(this._v2).distanceTo(note.mesh.position);
+      if (d < 3.4) {
+        this.hud.setPrompt('[E] — прочитать записку', 'active');
+        return;
+      }
+    }
+    const near = this.nearestNote();
+    if (!hover && near) {
+      this.hud.setPrompt('[E] — прочитать записку рядом', 'active');
+      return;
+    }
+    if (hover) {
+      if (!inReach) {
+        this.hud.setPrompt('Подойди ближе к Пупсу', 'idle');
+        return;
+      }
+      if (this.pups.isInCradle) {
+        this.hud.setPrompt('Гладь Пупса по голове или животику, чтобы убаюкать. [ЛКМ] — взять из колыбели', 'active');
+        return;
+      }
+      if (hover.kind === 'torso') {
+        this.hud.setPrompt('[ЛКМ] — взять на руки · веди рукой по животу, чтобы пощекотать', 'active');
+      } else if (hover.kind === 'head') {
+        this.hud.setPrompt('[ЛКМ] — наклонить голову · гладь, чтобы пощекотать', 'active');
+      } else if (hover.kind === 'limb') {
+        this.hud.setPrompt(`[ЛКМ] — потянуть и согнуть: ${hover.label}${hover.tickleZone === 'feet' ? ' · гладь, чтобы пощекотать' : ''}`, 'active');
+      } else {
+        this.hud.setPrompt('Води рукой по щёчке, чтобы пощекотать', 'active');
+      }
+      return;
+    }
+    if (this.progress.snapshot().inCradle) {
+      this.hud.setPrompt('Води рукой по голове или животику Пупса, чтобы убаюкать', 'idle');
+      return;
+    }
+    switch (snap.objective.id) {
+      case 'touch':
+        this.hud.setPrompt('Подойди к столу и наведи руку на Пупса', 'idle');
+        break;
+      case 'tickle':
+        this.hud.setPrompt('Наведи руку на живот или пяточки и плавно поводи из стороны в сторону', 'idle');
+        break;
+      case 'hold':
+        this.hud.setPrompt('Схвати Пупса за торс ([ЛКМ]) и плавно покачай из стороны в сторону', 'idle');
+        break;
+      case 'cradle':
+        this.hud.setPrompt('Отнеси Пупса к колыбели у дальней стены и отпусти [ЛКМ]', 'idle');
+        break;
+      default:
+        this.hud.setPrompt('Води рукой по голове или животику Пупса в колыбели', 'idle');
+    }
+  }
+
+  private grabLabel(): string {
+    const g = this.grab;
+    if (!g) return '';
+    if (g.mode === 'body') {
+      return this.pups.bodyLifted ? 'Неси бережно · плавно качай' : 'Потяни, чтобы поднять';
+    }
+    if (g.mode === 'head') return 'Наклоняй голову';
+    if (g.mode === 'limb') {
+      const a = this.pups.getAnchor(g.anchorId);
+      return `Сгибай: ${a?.label ?? 'конечность'}`;
+    }
+    return '';
+  }
+
+  private updatePromptWhileGrabbing(): void {
+    const g = this.grab;
+    if (!g) return;
+    if (g.mode === 'body') {
+      if (!this.pups.bodyLifted) {
+        this.hud.setPrompt('Приподними Пупса и веди рукой плавно · резкие рывки ему не нравятся', 'active');
+        return;
+      }
+      const root = this.pups.root.position;
+      if (overCradle(root.x, root.z, 0.05)) {
+        this.hud.setPrompt('Отпусти [ЛКМ] — уложить Пупса в колыбель', 'active');
+      } else if (this.progress.snapshot().inCradle) {
+        this.hud.setPrompt('Плавно покачивай Пупса из стороны в сторону', 'active');
+      } else {
+        this.hud.setPrompt('Покачивай Пупса из стороны в сторону · неси к колыбели у дальней стены', 'active');
+      }
+    } else if (g.mode === 'head') {
+      this.hud.setPrompt('Веди мышью, чтобы наклонить голову · отпусти, чтобы зафиксировать позу', 'active');
+    } else {
+      this.hud.setPrompt('Тяни, чтобы согнуть ручку или ножку · отпусти, чтобы зафиксировать позу', 'active');
+    }
+  }
+
+  private applyHandRig(rig: HandRig, side: 'R' | 'L', dt: number, targetPos: Vector3, targetQuat: Quaternion, curl: number, spread: number, speed: number, snap = false): void {
+    let k = 1 - Math.exp(-speed * dt);
+    if (snap || k > 1) k = 1;
+    this.handVisualPos[side].lerp(targetPos, k);
+    this.handVisualQuat[side].slerp(targetQuat, k);
+    rig.root.position.copy(this.handVisualPos[side]);
+    rig.root.quaternion.copy(this.handVisualQuat[side]);
+    rig.setCurl(curl, spread);
+    rig.setPointing(0);
+    rig.update(dt);
+  }
+
+  private updateDesktopHands(
+    dt: number,
+    cam: { camPos: Vector3; camDir: Vector3; camRight: Vector3; camUp: Vector3; camQ: Quaternion },
+    hoverPick: { anchor: PupsAnchor; point: Vector3 } | null,
+    hoverNote: NoteMarker | null,
+    gesturePoint: Vector3,
+  ): void {
+    const { camPos, camDir, camRight, camUp, camQ } = cam;
+    const active = this.hands[this.activeHand];
+    const support = this.hands[this.activeHand === 'R' ? 'L' : 'R'];
+    const supportSide: 'L' | 'R' = this.activeHand === 'R' ? 'L' : 'R';
+
+    // Active hand: fingertips lead the pointer.
+    const wrist = this.handTargetPos[this.activeHand];
+    let forward = camDir.clone();
+    let curl = 0.24;
+    let spread = 1;
+    let upHint = camUp.clone();
+    if (hoverPick) {
+      forward = camDir.clone();
+      wrist.copy(hoverPick.point).addScaledVector(forward, -0.128).addScaledVector(camRight, 0.04).addScaledVector(camUp, -0.016);
+      curl = hoverPick.anchor.kind === 'limb' ? 0.32 : 0.26;
+      spread = 1.05;
+    } else if (hoverNote) {
+      forward = camDir.clone();
+      wrist.copy(hoverNote.mesh.position).addScaledVector(forward, -0.12).addScaledVector(camRight, 0.035).addScaledVector(camUp, -0.025);
+      curl = 0.34;
+      spread = 1.0;
+    } else {
+      // Build a natural resting pose from the pointer ray.
+      this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+      const p = gesturePoint;
+      forward.copy(this.raycaster.ray.direction);
+      wrist.copy(p).addScaledVector(forward, -0.14).addScaledVector(camRight, 0.05).addScaledVector(camUp, -0.02);
+      // If the ray points at empty space, keep the hand in a comfortable lower-right/left area.
+      if (wrist.distanceTo(camPos) > 1.25) {
+        wrist.copy(camPos).addScaledVector(camDir, 0.6).addScaledVector(camRight, 0.11).addScaledVector(camUp, -0.1);
+      }
+      curl = 0.2;
+      spread = 1.0;
+    }
+    clampWrist(wrist, camPos, 0.25, 2.25);
+    const fwd = forward.lengthSq() > 1e-6 ? forward.normalize() : new Vector3(0, 0, -1);
+    orientHand(active, fwd, upHint, this.handTargetQuat[this.activeHand]);
+    this.applyHandRig(active, this.activeHand, dt, wrist, this.handTargetQuat[this.activeHand], curl, spread, 24, !this.handVisualPos[this.activeHand].lengthSq());
+
+    // Support hand: cradles the head while carrying, otherwise rests at the side.
+    if (this.pups.isCarried) {
+      const headAnchor = this.pups.getAnchor('head');
+      const head = headAnchor ? headAnchor.currentWorld : this.pups.root.position;
+      const sideSign = supportSide === 'R' ? 1 : -1;
+      const cradleForward = camRight.clone().multiplyScalar(sideSign * 0.92).addScaledVector(camUp, 0.12).addScaledVector(camDir, -0.12).normalize();
+      // palm up under the head; fingers come from the outside toward the head
+      const supportWrist = this.handTargetPos[supportSide];
+      supportWrist.copy(head).addScaledVector(cradleForward, -0.135).addScaledVector(camUp, -0.035).addScaledVector(camDir, -0.025);
+      orientHand(support, cradleForward, camUp.clone().multiplyScalar(-0.85).addScaledVector(camDir, 0.25), this.handTargetQuat[supportSide]);
+      this.applyHandRig(support, supportSide, dt, supportWrist, this.handTargetQuat[supportSide], 0.3, 1.0, 16);
+    } else {
+      const sideSign = supportSide === 'R' ? 1 : -1;
+      const restWrist = this.handTargetPos[supportSide];
+      const bob = Math.sin(this.visualTime * 1.1 + (sideSign > 0 ? 0 : 1.7)) * 0.006;
+      restWrist
+        .copy(camPos)
+        .addScaledVector(camDir, 0.6)
+        .addScaledVector(camRight, sideSign * 0.25)
+        .addScaledVector(camUp, -0.215 + bob);
+      const restForward = camDir
+        .clone()
+        .addScaledVector(camRight, -sideSign * 0.14)
+        .addScaledVector(camUp, 0.07)
+        .normalize();
+      orientHand(support, restForward, camUp.clone().addScaledVector(camRight, -sideSign * 0.18), this.handTargetQuat[supportSide]);
+      this.applyHandRig(support, supportSide, dt, restWrist, this.handTargetQuat[supportSide], 0.3, 1.0, 12);
+    }
+    void camQ;
+  }
+
+  private updateDesktopHandsWhileGrabbing(
+    dt: number,
+    cam: { camPos: Vector3; camDir: Vector3; camRight: Vector3; camUp: Vector3; camQ: Quaternion },
+    target: Vector3,
+  ): void {
+    const { camPos, camDir, camRight, camUp } = cam;
+    const g = this.grab!;
+    const active = this.hands[this.activeHand];
+    const support = this.hands[this.activeHand === 'R' ? 'L' : 'R'];
+    const supportSide: 'L' | 'R' = this.activeHand === 'R' ? 'L' : 'R';
+    const wrist = this.handTargetPos[this.activeHand];
+    const forward = camDir.clone();
+    // pull the wrist back along the view ray so curled fingers wrap around the grabbed point
+    wrist.copy(target).addScaledVector(forward, -0.095).addScaledVector(camRight, 0.03).addScaledVector(camUp, -0.025);
+    if (g.mode === 'limb') {
+      // follow the actual limb tip instead of the cursor when IK clamps the reach
+      const anchor = this.pups.getAnchor(g.anchorId);
+      if (anchor) {
+        this.pups.getBoneWorld(g.anchorId.startsWith('hand') ? (g.anchorId === 'hand.L' ? 'hand.L' : 'hand.R') : g.anchorId.startsWith('foot') ? (g.anchorId === 'foot.L' ? 'foot.L' : 'foot.R') : g.anchorId === 'forearm.L' ? 'hand.L' : g.anchorId === 'forearm.R' ? 'hand.R' : g.anchorId === 'shin.L' ? 'foot.L' : 'foot.R', this._v1);
+        wrist.lerp(this._v1.addScaledVector(forward, -0.095).addScaledVector(camUp, 0.03), 0.75);
+      }
+    }
+    const curl = g.mode === 'head' ? 0.6 : 0.86;
+    orientHand(active, forward, camUp.clone().addScaledVector(camRight, 0.12), this.handTargetQuat[this.activeHand]);
+    this.applyHandRig(active, this.activeHand, dt, wrist, this.handTargetQuat[this.activeHand], curl, 0.75, 26, !this.handVisualPos[this.activeHand].lengthSq());
+
+    // support hand
+    if (this.pups.isCarried) {
+      const headAnchor = this.pups.getAnchor('head');
+      const head = headAnchor ? headAnchor.currentWorld : this.pups.root.position;
+      const sideSign = supportSide === 'R' ? 1 : -1;
+      const cradleForward = camRight.clone().multiplyScalar(sideSign * 0.92).addScaledVector(camUp, 0.12).addScaledVector(camDir, -0.12).normalize();
+      const supportWrist = this.handTargetPos[supportSide];
+      supportWrist.copy(head).addScaledVector(cradleForward, -0.135).addScaledVector(camUp, -0.035).addScaledVector(camDir, -0.025);
+      orientHand(support, cradleForward, camUp.clone().multiplyScalar(-0.85).addScaledVector(camDir, 0.25), this.handTargetQuat[supportSide]);
+      this.applyHandRig(support, supportSide, dt, supportWrist, this.handTargetQuat[supportSide], 0.3, 1.0, 18);
+    } else {
+      // rest near the baby as if ready to help
+      const sideSign = supportSide === 'R' ? 1 : -1;
+      const restWrist = this.handTargetPos[supportSide];
+      restWrist
+        .copy(this.pups.root.position)
+        .addScaledVector(camRight, sideSign * 0.2)
+        .addScaledVector(camUp, 0.08)
+        .addScaledVector(camDir, -0.12);
+      orientHand(support, camDir.clone().addScaledVector(camRight, -sideSign * 0.25).addScaledVector(camUp, 0.2), camUp.clone(), this.handTargetQuat[supportSide]);
+      this.applyHandRig(support, supportSide, dt, restWrist, this.handTargetQuat[supportSide], 0.35, 1.0, 14);
+    }
+    clampWrist(wrist, camPos, 0.22, 2.3);
+  }
+
+  // ─────────────────────────── frame loop ───────────────────────────
+
+  private frame(_timeMs: number): void {
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(0.05, Math.max(0.0005, rawDt));
+    this.visualTime += dt;
+
+    if (this.phase === 'loading') {
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
+    if (this.phase === 'title' && !this.xrActive) {
+      this.updateTitleCamera(this.visualTime);
+      this.basement.setLampLevel(0.95);
+      for (const rig of Object.values(this.hands)) rig.root.visible = false;
+      this.pups.update(dt);
+      this.basement.update(dt, this.visualTime);
+    } else if (this.xrActive) {
+      this.updateXR(dt);
+      this.updateWorld(dt);
+    } else {
+      const modal = this.hud.isModalOpen;
+      if (!this.hud.isPaused && !this.hud.isEndingOpen) {
+        if (!modal) {
+          this.updateDesktop(dt);
+        } else {
+          for (const rig of Object.values(this.hands)) rig.root.visible = false;
+          this.hud.setPointerVisible(false);
+          this.hud.setHoverLabel(null);
+        }
+      } else {
+        for (const rig of Object.values(this.hands)) rig.root.visible = false;
+        this.hud.setPointerVisible(false);
+        this.hud.setHoverLabel(null);
+      }
+      this.updateWorld(dt, modal || this.hud.isPaused);
+    }
+
+    this.updateHud();
+    this.updateCinematic();
+
+    if (this.renderer.xr.isPresenting) {
+      this.renderer.render(this.scene, this.camera);
+    } else {
+      this.composer.render();
+    }
+  }
+
+  private updateWorld(dt: number, frozen = false): void {
+    if (!frozen) {
+      if (this.phase === 'playing') {
+        const activePlay = !this.hud.isPaused && !this.hud.isModalOpen;
+        if (activePlay && !this.progress.asleep) this.elapsedRun += dt;
+        this.pups.update(dt);
+        if (!this.xrActive) this.basement.setCradleHighlight(this.pups.isCarried);
+        // lamp dimming during the sleep transition
+        if (this.progress.asleep) {
+          const t = this.endingAt !== null ? 1 - MathUtils.clamp((this.endingAt - this.visualTime) / 5.2, 0, 1) : 1;
+          this.basement.setLampLevel(MathUtils.lerp(0.52, 0.08, t));
+        } else if (this.phase === 'playing') {
+          this.basement.setLampLevel(this.lampOverride ?? 1);
+        }
+        // ending overlay
+        if (this.progress.asleep && !this.endingShown && this.endingAt !== null && this.visualTime >= this.endingAt && !this.xrActive) {
+          this.showEnding();
+        }
+      } else if (this.phase === 'title') {
+        this.pups.update(dt);
+      }
+      this.basement.update(dt, this.visualTime);
+      this.updateShake(dt);
+      // audio lamp hum follows flicker loosely
+      audio.setLampLevel(MathUtils.clamp(this.basement.getDebugState().lampLevel, 0, 1));
+    } else {
+      // paused/modal: keep the world rendered but do not advance it
+      if (this.phase === 'title') {
+        this.pups.update(0);
+        this.basement.update(0, this.visualTime);
+      }
+    }
+  }
+
+  private showEnding(): void {
+    if (!this.endingSummary) {
+      this.endingSummary = {
+        variant: this.progress.endingVariant ?? 'bitter',
+        trust: this.progress.snapshot().trust,
+        notesRead: this.progress.notesRead.size,
+        notesTotal: NOTES.length,
+        elapsedSeconds: this.elapsedRun,
+      };
+    }
+    this.endingShown = true;
+    this.keys.clear();
+    this.looking = false;
+    this.hud.showEnding(this.endingSummary);
+  }
+
+  private updateShake(dt: number): void {
+    if (this.shakeTime > 0) {
+      this.shakeTime = Math.max(0, this.shakeTime - dt);
+      const k = this.shakeDuration > 0 ? this.shakeTime / this.shakeDuration : 0;
+      const amp = this.shakeIntensity * k;
+      this.camera.position.x += (Math.random() - 0.5) * amp * 0.05;
+      this.camera.position.y += (Math.random() - 0.5) * amp * 0.04;
+      if (this.shakeTime === 0) {
+        this.shakeIntensity = 0;
+        this.shakeDuration = 0;
+      }
+    }
+  }
+
+  private updateCinematic(): void {
+    this.cinematic.uniforms.uTime.value = this.visualTime;
+  }
+
+  private updateHud(): void {
+    if (this.phase === 'loading') return;
+    const snap = this.progress.snapshot();
+    this.hud.update(snap);
+    if (this.phase === 'playing' && !this.pups.isGrabbing && !this.hud.isModalOpen) {
+      // In XR there is no DOM prompt, but keep it consistent for when the headset is removed.
+      if (this.xrActive) this.updatePrompt(null, null, true);
+    }
+    if (this.phase === 'playing' && this.xrActive && this.progress.asleep && !this.endingShown && this.endingAt !== null && this.visualTime >= this.endingAt) {
+      this.showEnding();
+    }
+  }
+
+  // ─────────────────────────── XR ───────────────────────────
+
+  private setupXR(): void {
+    this.renderer.xr.enabled = true;
+    this.renderer.xr.setReferenceSpaceType('local-floor');
+    const controllers: Object3D[] = [];
+    const grips: Object3D[] = [];
+    const handSpaces: Object3D[] = [];
+    const gripRigs: XRState['gripRigs'] = [];
+    const trackedRigs: HandRig[] = [];
+    for (let i = 0; i < 2; i += 1) {
+      const controller = this.renderer.xr.getController(i);
+      const grip = this.renderer.xr.getControllerGrip(i);
+      const handSpace = this.renderer.xr.getHand(i);
+      this.playerRig.add(controller, grip, handSpace);
+      const wrap = new Group();
+      wrap.rotation.y = Math.PI; // hand rig fingers (+Z) align with controller forward (-Z)
+      const rig = new HandRig(i === 0 ? 'L' : 'R');
+      rig.root.position.set(0, -0.015, 0.02);
+      wrap.add(rig.root);
+      wrap.visible = false;
+      grip.add(wrap);
+      const lineGeo = new BufferGeometry().setFromPoints([new Vector3(0, 0, 0), new Vector3(0, 0, -1)]);
+      const line = new Line(lineGeo, new LineBasicMaterial({ color: 0xffd9a6, transparent: true, opacity: 0.45 }));
+      line.scale.z = 1.6;
+      line.visible = false;
+      controller.add(line);
+      const tracked = new HandRig(i === 0 ? 'L' : 'R');
+      tracked.root.visible = false;
+      this.scene.add(tracked.root);
+      controllers.push(controller);
+      grips.push(grip);
+      handSpaces.push(handSpace);
+      gripRigs.push({ wrap, rig, line });
+      trackedRigs.push(tracked);
+      controller.addEventListener('connected', () => {
+        if (this.xr) this.xr.connected[i] = true;
+      });
+      controller.addEventListener('disconnected', () => {
+        if (this.xr) this.xr.connected[i] = false;
+      });
+      controller.addEventListener('selectstart', () => this.onXRSelectStart(i));
+      controller.addEventListener('selectend', () => this.onXRSelectEnd(i));
+      handSpace.addEventListener('connected', () => {
+        if (this.xr) this.xr.connected[i] = true;
+      });
+      handSpace.addEventListener('disconnected', () => {
+        if (this.xr) this.xr.connected[i] = false;
+      });
+    }
+    this.xr = {
+      controllers,
+      grips,
+      handSpaces,
+      gripRigs,
+      trackedRigs,
+      connected: [false, false],
+      selecting: null,
+      xrPoint: new Vector3(),
+      xrHover: null,
+      lastTarget: new Vector3(),
+      prevPoint: new Vector3(),
+      handSpeed: 0,
+      gestureAnchor: null,
+    };
+    this.renderer.xr.addEventListener('sessionstart', () => this.onXRStart());
+    this.renderer.xr.addEventListener('sessionend', () => this.onXREnd());
+  }
+
+  async enterVR(): Promise<void> {
+    if (!this.renderer.xr.enabled) return;
+    const xr = (navigator as Navigator & { xr?: XRSystem }).xr;
+    if (!xr) {
+      this.hud.toast('WebXR недоступен в этом браузере', 'bad');
+      return;
+    }
+    await this.unlockAudio();
+    audio.startAmbient();
+    try {
+      this.xrStartFromTitle = this.phase === 'title';
+      const session = await xr.requestSession('immersive-vr', {
+        optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'],
+      });
+      await this.renderer.xr.setSession(session);
+    } catch (error) {
+      this.xrStartFromTitle = false;
+      this.hud.toast(`Не удалось войти в VR: ${(error as Error).message}`, 'bad', 4200);
+    }
+  }
+
+  private onXRStart(): void {
+    if (this.phase === 'title') {
+      this.beginPlayingState();
+    }
+    this.xrActive = true;
+    this.xrSaved = { x: this.playerPos.x, z: this.playerPos.z, yaw: this.yaw, pitch: this.pitch };
+    this.keys.clear();
+    this.looking = false;
+    if (this.grab) {
+      this.grab = null;
+      this.pups.endGrab();
+    }
+    this.playerRig.position.set(this.playerPos.x, 0, this.playerPos.z);
+    this.camera.position.set(0, 0, 0);
+    this.camera.quaternion.identity();
+    document.body.classList.add('xr-active');
+    this.hud.setXRActive(true);
+    for (const rig of Object.values(this.hands)) rig.root.visible = false;
+    if (this.xr) {
+      this.xr.connected = [false, false];
+      this.xr.selecting = null;
+    }
+  }
+
+  private onXREnd(): void {
+    this.xrActive = false;
+    document.body.classList.remove('xr-active');
+    this.hud.setXRActive(false);
+    if (this.xr) {
+      this.xr.selecting = null;
+      for (let i = 0; i < 2; i += 1) {
+        this.xr.gripRigs[i].wrap.visible = false;
+        this.xr.gripRigs[i].line.visible = false;
+        this.xr.trackedRigs[i].root.visible = false;
+      }
+    }
+    if (this.phase === 'playing') {
+      // keep the player where they walked in the room, but resolve against collisions
+      const x = this.playerRig.position.x;
+      const z = this.playerRig.position.z;
+      const resolved = resolvePlayerMove(SPAWN.x, SPAWN.z, x, z);
+      this.playerPos.set(resolved.x, 0, resolved.z);
+      this.playerRig.position.set(this.playerPos.x, 0, this.playerPos.z);
+      this.camera.position.set(0, SPAWN.eyeHeight, 0);
+      this.camera.quaternion.setFromEuler(this._e1.set(this.pitch, this.yaw, 0, 'YXZ'));
+      this.camera.fov = 64;
+      this.camera.updateProjectionMatrix();
+      this.hud.enterGame(this.canVR);
+      if (this.progress.asleep && !this.endingShown) this.showEnding();
+    } else if (this.phase === 'title') {
+      this.setupTitleCamera();
+      this.hud.showTitle(this.canVR);
+    }
+    this.xrSaved = null;
+  }
+
+  /** Compute the tracked-hand world pose from WebXR hand joints. */
+  private poseTrackedHand(index: number, rig: HandRig): boolean {
+    const xr = this.xr;
+    if (!xr) return false;
+    const space = xr.handSpaces[index] as Object3D & { joints?: Record<string, Object3D> };
+    const joints = space.joints;
+    if (!joints || !joints.wrist) return false;
+    const wrist = joints.wrist;
+    const indexBase = joints['index-finger-metacarpal'] ?? joints['index-finger-phalanx-proximal'];
+    const pinkyBase = joints['pinky-finger-metacarpal'] ?? joints['pinky-finger-phalanx-proximal'];
+    if (!indexBase || !pinkyBase) return false;
+    space.updateWorldMatrix(true, true);
+    const pWrist = wrist.getWorldPosition(new Vector3());
+    const pIndex = indexBase.getWorldPosition(new Vector3());
+    const pPinky = pinkyBase.getWorldPosition(new Vector3());
+    const zDir = pIndex.clone().add(pPinky).multiplyScalar(0.5).sub(pWrist);
+    if (zDir.lengthSq() < 1e-8) return false;
+    zDir.normalize();
+    const xDir = pIndex.clone().sub(pPinky);
+    xDir.addScaledVector(zDir, -xDir.dot(zDir));
+    if (xDir.lengthSq() < 1e-8) return false;
+    xDir.normalize();
+    const yDir = new Vector3().crossVectors(zDir, xDir).normalize();
+    this._m4MakeBasis(xDir, yDir, zDir, this._q1);
+    rig.root.position.copy(pWrist);
+    rig.root.quaternion.copy(this._q1);
+    // finger curl estimate from thumb/index tip distance
+    const thumbTip = joints['thumb-tip'];
+    const indexTip = joints['index-finger-tip'];
+    let curl = 0.35;
+    if (thumbTip && indexTip) {
+      const d = thumbTip.getWorldPosition(new Vector3()).distanceTo(indexTip.getWorldPosition(new Vector3()));
+      curl = MathUtils.clamp(1 - (d - 0.018) / 0.055, 0.08, 0.95);
+    }
+    if (xr.selecting === index) curl = Math.max(curl, 0.8);
+    rig.setCurl(curl, 1);
+    rig.update(1 / 60);
+    rig.root.visible = true;
+    return true;
+  }
+
+  private _m4MakeBasis(x: Vector3, y: Vector3, z: Vector3, out: Quaternion): void {
+    // rotation matrix columns = basis vectors
+    const m00 = x.x, m01 = y.x, m02 = z.x;
+    const m10 = x.y, m11 = y.y, m12 = z.y;
+    const m20 = x.z, m21 = y.z, m22 = z.z;
+    const trace = m00 + m11 + m22;
+    if (trace > 0) {
+      const s = Math.sqrt(trace + 1) * 2;
+      out.set((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s);
+    } else if (m00 > m11 && m00 > m22) {
+      const s = Math.sqrt(1 + m00 - m11 - m22) * 2;
+      out.set(0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s);
+    } else if (m11 > m22) {
+      const s = Math.sqrt(1 + m11 - m00 - m22) * 2;
+      out.set((m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s);
+    } else {
+      const s = Math.sqrt(1 + m22 - m00 - m11) * 2;
+      out.set((m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s);
+    }
+  }
+
+  private getXRPoint(index: number): { point: Vector3; forward: Vector3; origin: Vector3; isHands: boolean } {
+    const xr = this.xr!;
+    const space = xr.handSpaces[index] as Object3D & { joints?: Record<string, Object3D> };
+    const joints = space.joints;
+    if (joints && joints.wrist && joints['index-finger-tip']) {
+      const point = joints['index-finger-tip'].getWorldPosition(new Vector3());
+      const tip2 = joints['index-finger-phalanx-proximal']?.getWorldPosition(new Vector3()) ?? point.clone();
+      const forward = point.clone().sub(tip2).normalize();
+      return { point, forward, origin: point.clone(), isHands: true };
+    }
+    const controller = xr.controllers[index];
+    const origin = controller.getWorldPosition(new Vector3());
+    controller.getWorldQuaternion(this._q1);
+    const forward = new Vector3(0, 0, -1).applyQuaternion(this._q1).normalize();
+    const point = origin.clone().addScaledVector(forward, 0.12);
+    return { point, forward, origin, isHands: false };
+  }
+
+  private updateXR(dt: number): void {
+    const xr = this.xr;
+    if (!xr) return;
+    // XR camera pose is applied by the renderer; make sure matrices for controllers/joints are current.
+    this.playerRig.updateMatrixWorld(true);
+
+    // Locomotion: thumbstick on either controller.
+    const session = this.renderer.xr.getSession();
+    if (session) {
+      for (const source of session.inputSources) {
+        const gp = source.gamepad;
+        if (!gp || gp.axes.length < 2) continue;
+        const ax = gp.axes.length >= 4 ? gp.axes[2] : gp.axes[0];
+        const ay = gp.axes.length >= 4 ? gp.axes[3] : gp.axes[1];
+        const dz = 0.2;
+        const mx = Math.abs(ax) > dz ? ax : 0;
+        const my = Math.abs(ay) > dz ? ay : 0;
+        if (mx === 0 && my === 0) continue;
+        this.camera.getWorldQuaternion(this._q1);
+        const forward = new Vector3(0, 0, -1).applyQuaternion(this._q1);
+        forward.y = 0;
+        forward.normalize();
+        const right = new Vector3(1, 0, 0).applyQuaternion(this._q1);
+        right.y = 0;
+        right.normalize();
+        const dir = forward.multiplyScalar(-my).addScaledVector(right, mx);
+        const speed = 1.6 * dt;
+        const pos = this.playerRig.position;
+        const resolved = resolvePlayerMove(pos.x, pos.z, pos.x + dir.x * speed, pos.z + dir.z * speed);
+        pos.x = resolved.x;
+        pos.z = resolved.z;
+        break;
+      }
+    }
+
+    let anySelectingHands = false;
+    for (let i = 0; i < 2; i += 1) {
+      const grip = xr.gripRigs[i];
+      const tracked = xr.trackedRigs[i];
+      const space = xr.handSpaces[i] as Object3D & { joints?: Record<string, Object3D> };
+      const hasHands = !!(space.joints && space.joints.wrist && space.joints['index-finger-tip']);
+      const handPosed = hasHands ? this.poseTrackedHand(i, tracked) : false;
+      if (handPosed) {
+        grip.wrap.visible = false;
+        grip.line.visible = false;
+        tracked.root.visible = true;
+        if (xr.selecting === i) anySelectingHands = true;
+      } else {
+        tracked.root.visible = false;
+        const visible = xr.connected[i] && (grip.wrap.parent !== null);
+        grip.wrap.visible = visible;
+        grip.line.visible = visible && xr.selecting !== i;
+        const armed = xr.selecting === i;
+        grip.rig.setCurl(armed ? 0.86 : 0.3, 1);
+        grip.rig.update(dt);
+      }
+    }
+
+    // Free-hand gestures: tickle / touch / lullaby using the tracked hand nearest the doll.
+    if (xr.selecting === null && !this.pups.isCarried && !this.progress.asleep) {
+      let best: { anchor: PupsAnchor | null; point: Vector3; dist: number; finger: boolean } | null = null;
+      for (let i = 0; i < 2; i += 1) {
+        const info = this.getXRPoint(i);
+        if (!info.isHands) continue;
+        const nearAnchor = this.pups.pickNear(info.point, 0.085, false);
+        const dist = nearAnchor ? nearAnchor.distance : 1;
+        if (!best || (nearAnchor && dist < best.dist)) {
+          best = { anchor: nearAnchor?.anchor ?? null, point: info.point, dist, finger: true };
+        }
+      }
+      if (best && best.finger) {
+        const step = Math.max(dt, 1 / 120);
+        if (xr.handSpeed > 0 || xr.prevPoint.lengthSq() > 0) {
+          const inst = best.point.distanceTo(xr.prevPoint) / step;
+          xr.handSpeed = approach(xr.handSpeed, Math.min(inst, 4), 16, step);
+        }
+        xr.prevPoint.copy(best.point);
+        this.xrGestureTick(dt, best.anchor, xr.handSpeed);
+      } else {
+        this.xrGestureTick(dt, null, 0);
+      }
+    } else if (xr.selecting !== null) {
+      // update selected hand/target
+      const idx = xr.selecting;
+      const info = this.getXRPoint(idx);
+      if (this.grab) {
+        const step = Math.max(dt, 1 / 120);
+        let target: Vector3;
+        if (info.isHands) {
+          target = info.point;
+        } else {
+          // controller ray: keep grabbing at the original pick distance on a camera-facing plane
+          target = info.origin.clone().addScaledVector(info.forward, this.grab.planeDistance);
+        }
+        const inst = target.distanceTo(this.grab.lastTarget) / step;
+        xr.handSpeed = approach(xr.handSpeed, Math.min(inst, 4), 16, step);
+        this.feedGrab(target, dt);
+        if (info.isHands) xr.lastTarget.copy(target);
+      }
+    } else if (!this.progress.asleep) {
+      this.xrGestureTick(dt, null, 0);
+    }
+  }
+
+  private xrGestureTick(dt: number, anchor: PupsAnchor | null, speed: number): void {
+    if (this.pups.isCarried) return;
+    if (anchor) {
+      this.progress.touch(dt);
+      if (anchor.tickleZone) {
+        if (this.pups.isInCradle) {
+          const soothing = speed > 0.04 && speed < 2.2 ? MathUtils.clamp(speed / 0.45, 0, 1) : 0;
+          this.progress.lullaby(dt, soothing);
+        } else {
+          const intensity = speed > 0.05 && speed < 1.8 ? MathUtils.clamp(speed / 0.5, 0, 1) : 0;
+          this.progress.tickle(dt, intensity);
+        }
+      } else if (this.pups.isInCradle) {
+        this.progress.lullaby(dt, 0);
+      } else {
+        this.progress.tickle(dt, 0);
+      }
+    } else if (this.pups.isInCradle) {
+      this.progress.lullaby(dt, 0);
+    } else {
+      this.progress.tickle(dt, 0);
+    }
+    this.processProgressEvents();
+  }
+
+  private onXRSelectStart(index: number): void {
+    const xr = this.xr;
+    if (!xr || this.phase !== 'playing' || this.progress.asleep) return;
+    void this.unlockAudio();
+    xr.selecting = index;
+    xr.connected[index] = true;
+    const info = this.getXRPoint(index);
+    // note under the finger / ray
+    if (info.isHands) {
+      for (const note of this.basement.notes) {
+        if (!note.collected && note.mesh.position.distanceTo(info.point) < 0.22) {
+          this.readNote(note.id);
+          return;
+        }
+      }
+    } else {
+      const ray = this.raycaster.ray;
+      ray.origin.copy(info.origin);
+      ray.direction.copy(info.forward);
+      const note = this.basement.pickNote(this.raycaster);
+      if (note && note.mesh.position.distanceTo(info.origin) < 3.5) {
+        this.readNote(note.id);
+        return;
+      }
+    }
+    let anchor: PupsAnchor | null = null;
+    let pickPoint = info.point.clone();
+    if (info.isHands) {
+      const near = this.pups.pickNear(info.point, 0.1, true);
+      anchor = near?.anchor ?? null;
+    } else {
+      const ray = this.raycaster.ray;
+      ray.origin.copy(info.origin);
+      ray.direction.copy(info.forward);
+      const hit = this.pups.pick(ray, true);
+      if (hit && hit.distance < 2.6) {
+        anchor = hit.anchor;
+        pickPoint = hit.point;
+      }
+    }
+    if (!anchor) return;
+    if (!this.pups.beginGrab(anchor.id, pickPoint)) return;
+    const planeDistance = MathUtils.clamp(info.origin.distanceTo(pickPoint), 0.4, 2.3);
+    this.grab = {
+      anchorId: anchor.id,
+      mode: anchor.kind === 'torso' ? 'body' : anchor.kind === 'head' ? 'head' : 'limb',
+      planeDistance,
+      lastTarget: info.isHands ? info.point.clone() : pickPoint.clone(),
+      handSpeed: 0,
+      fastTime: 0,
+      rockDir: 0,
+      rockTravel: 0,
+      lastFlipAt: 0,
+      startedAt: this.visualTime,
+    };
+    audio.playSfx('grab', { volume: 0.45 });
+    xr.handSpeed = 0;
+  }
+
+  private onXRSelectEnd(_index: number): void {
+    const xr = this.xr;
+    if (!xr) return;
+    if (xr.selecting !== null) {
+      xr.selecting = null;
+      if (this.grab) this.endActiveGrab();
+    }
+  }
+
+  // ─────────────────────────── debug API ───────────────────────────
+
+  private projectWorld(v: Vector3): { x: number; y: number; visible: boolean } {
+    const p = v.clone().project(this.camera);
+    return {
+      x: (p.x * 0.5 + 0.5) * window.innerWidth,
+      y: (-p.y * 0.5 + 0.5) * window.innerHeight,
+      visible: p.z < 1 && p.z > -1,
+    };
+  }
+
+  private exposeDebugApi(): void {
+    const api = {
+      getState: () => ({
+        phase: this.phase,
+        canVR: this.canVR,
+        quality: this.quality,
+        muted: this.muted,
+        elapsedRun: this.elapsedRun,
+        player: { x: this.playerPos.x, z: this.playerPos.z, yaw: this.yaw, pitch: this.pitch, activeHand: this.activeHand },
+        progress: this.progress.snapshot(),
+        pups: this.pups.getDebugState(),
+        basement: this.basement.getDebugState(),
+        hoverAnchor: this.hoverAnchor?.id ?? null,
+        hoverNote: this.hoverNote?.id ?? null,
+        grab: this.grab
+          ? { anchorId: this.grab.anchorId, mode: this.grab.mode, lifted: this.pups.bodyLifted, handSpeed: this.grab.handSpeed }
+          : null,
+        hud: this.hud.getStateForTests(),
+        endingShown: this.endingShown,
+        xrActive: this.xrActive,
+      }),
+      projectAnchor: (id: string) => {
+        const a = this.pups.getAnchor(id);
+        if (!a) return null;
+        return { ...this.projectWorld(a.currentWorld), world: a.currentWorld.toArray() };
+      },
+      projectNote: (id: string) => {
+        const n = this.basement.getNoteById(id);
+        if (!n) return null;
+        return { ...this.projectWorld(n.mesh.position), world: n.mesh.position.toArray() };
+      },
+      projectPoint: (x: number, y: number, z: number) => this.projectWorld(new Vector3(x, y, z)),
+      teleport: (x: number, z: number, yaw = 0, pitch = -0.35) => {
+        const r = resolvePlayerMove(this.playerPos.x, this.playerPos.z, x, z);
+        this.playerPos.set(r.x, 0, r.z);
+        this.yaw = yaw;
+        this.pitch = pitch;
+        if (this.phase === 'playing' && !this.xrActive) this.updatePlayer(0);
+      },
+      lookAt: (x: number, y: number, z: number) => {
+        const dx = x - this.playerPos.x;
+        const dz = z - this.playerPos.z;
+        const dy = y - SPAWN.eyeHeight;
+        this.yaw = Math.atan2(-dx, -dz);
+        this.pitch = MathUtils.clamp(Math.atan2(dy, Math.hypot(dx, dz)), -1.15, 0.62);
+      },
+      start: () => this.handleStart(),
+      restart: () => this.restartRun(),
+      clearPose: () => this.clearPose(false),
+      readNote: (id: string) => this.readNote(id),
+      closeNote: () => this.closeNote(),
+      openPause: () => this.openPause(),
+      closePause: () => this.closePause(),
+      stayAfterEnding: () => this.stayAfterEnding(),
+      applyProgressEvent: () => this.processProgressEvents(),
+    };
+    (window as unknown as { __PUPS__?: typeof api }).__PUPS__ = api;
+  }
+
+  // ─────────────────────────── misc ───────────────────────────
+
+  private onResize(): void {
+    if (this.renderer.xr.isPresenting) return;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+    this.composer.setSize(w, h);
+    this.bloom.setSize(w, h);
+    void HOME_TRANSFORM;
+  }
+
+  get vrSupported(): boolean {
+    return this.canVR;
+  }
+
+  get vrCheckedFlag(): boolean {
+    return this.vrChecked;
+  }
+}
+
+function clampWrist(wrist: Vector3, camPos: Vector3, minDist: number, maxDist: number): void {
+  const d = wrist.distanceTo(camPos);
+  if (d < minDist) {
+    wrist.sub(camPos).setLength(minDist).add(camPos);
+  } else if (d > maxDist) {
+    wrist.sub(camPos).setLength(maxDist).add(camPos);
+  }
+}
+
+// Keep TypeScript aware of unused imports that are part of public constants.
+void CRADLE;
+void CRADLE_POSITION;
+void DOOR;
+void TABLE;
+void ROOM;
