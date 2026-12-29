@@ -57,6 +57,27 @@ function makeRadialTexture(inner: string, outer: string, size = 128): CanvasText
   return tex;
 }
 
+function makeDoorGlowTexture(): CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const w = 96;
+  const h = 192;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  const g = ctx.createRadialGradient(w * 0.5, h * 0.42, 4, w * 0.5, h * 0.5, h * 0.62);
+  g.addColorStop(0, '#ffe3b8');
+  g.addColorStop(0.45, '#e8b277');
+  g.addColorStop(0.8, '#9c6438');
+  g.addColorStop(1, '#4a2c16');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  const tex = new CanvasTexture(c);
+  tex.colorSpace = 'srgb';
+  return tex;
+}
+
 function makeDustSprite(): CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const s = 32;
@@ -233,19 +254,19 @@ export class Basement {
       });
       for (const mat of mats) {
         mat.emissive = new Color(0xffc27a);
-        mat.emissiveIntensity = 2.2;
-        this.bulbMaterials.push({ mat, baseIntensity: 2.2 });
+        mat.emissiveIntensity = 2.8;
+        this.bulbMaterials.push({ mat, baseIntensity: 2.8 });
       }
     }
     if (this.bulbMaterials.length === 0) {
       const bulb = new Mesh(
         new SphereGeometry(0.045, 16, 12),
-        new MeshStandardMaterial({ color: 0xffe3b0, emissive: 0xffc27a, emissiveIntensity: 2.2, roughness: 0.3 }),
+        new MeshStandardMaterial({ color: 0xffe3b0, emissive: 0xffc27a, emissiveIntensity: 2.8, roughness: 0.3 }),
       );
       bulb.position.copy(LAMP_POS);
       this.root.add(bulb);
       const mat = bulb.material as MeshStandardMaterial;
-      this.bulbMaterials.push({ mat, baseIntensity: 2.2 });
+      this.bulbMaterials.push({ mat, baseIntensity: 2.8 });
     }
   }
 
@@ -367,15 +388,15 @@ export class Basement {
   }
 
   private setupLights(): void {
-    this.hemi = new HemisphereLight(0x55636c, 0x1b1510, 0.42);
+    this.hemi = new HemisphereLight(0x5e7488, 0x241a12, 0.62);
     this.root.add(this.hemi);
 
-    this.fillDir = new DirectionalLight(0x6e86a0, 0.5);
+    this.fillDir = new DirectionalLight(0x7a94ae, 0.78);
     this.fillDir.position.set(3.2, 2.6, 3.4);
     this.fillDir.target.position.set(0, 0.8, -0.3);
     this.root.add(this.fillDir, this.fillDir.target);
 
-    this.spot = new SpotLight(0xffd3a0, 24, 9, 1.02, 0.72, 1.7);
+    this.spot = new SpotLight(0xffd6ae, 6.5, 10, 1.04, 0.82, 2.0);
     this.spot.position.copy(LAMP_POS).add(new Vector3(0, -0.04, 0));
     this.spot.target.position.copy(LAMP_FOCUS);
     this.spot.castShadow = true;
@@ -387,11 +408,11 @@ export class Basement {
     this.spot.shadow.radius = 3;
     this.root.add(this.spot, this.spot.target);
 
-    this.lampPoint = new PointLight(0xffc98c, 1.8, 4.2, 2);
+    this.lampPoint = new PointLight(0xffcf98, 0.75, 4.5, 2);
     this.lampPoint.position.copy(LAMP_POS).add(new Vector3(0, -0.12, 0));
     this.root.add(this.lampPoint);
 
-    this.cradleFill = new PointLight(0xff9c62, 2.2, 5.5, 2);
+    this.cradleFill = new PointLight(0xffa46c, 1.5, 5.5, 2);
     this.cradleFill.position.set(-2.4, 1.85, -1.5);
     this.root.add(this.cradleFill);
 
@@ -401,14 +422,21 @@ export class Basement {
 
     this.doorGlow = new Mesh(
       new PlaneGeometry(DOOR.width, DOOR.height),
-      new MeshBasicMaterial({ color: 0xffe2b4, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }),
+      new MeshBasicMaterial({
+        map: makeDoorGlowTexture() ?? undefined,
+        color: 0xfff0d8,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        toneMapped: false,
+      }),
     );
     this.doorGlow.position.set(DOOR.hingeX + DOOR.width / 2, DOOR.height / 2, DOOR.z - 0.12);
     this.root.add(this.doorGlow);
   }
 
   private setupAtmosphere(): void {
-    const coneGeo = new ConeGeometry(1.05, 2.2, 36, 1, true);
+    const coneGeo = new ConeGeometry(0.96, 2.2, 40, 1, true);
     this.coneMat = new ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -416,15 +444,17 @@ export class Basement {
       blending: AdditiveBlending,
       uniforms: {
         uColor: { value: new Color(0xffc98e) },
-        uOpacity: { value: 0.16 },
+        uOpacity: { value: 0.11 },
       },
       vertexShader: /* glsl */ `
         varying vec3 vWorldPos;
+        varying vec3 vNormalW;
         varying vec2 vUv;
         void main() {
           vUv = uv;
           vec4 wp = modelMatrix * vec4(position, 1.0);
           vWorldPos = wp.xyz;
+          vNormalW = normalize(mat3(modelMatrix) * normal);
           gl_Position = projectionMatrix * viewMatrix * wp;
         }
       `,
@@ -432,12 +462,17 @@ export class Basement {
         uniform vec3 uColor;
         uniform float uOpacity;
         varying vec3 vWorldPos;
+        varying vec3 vNormalW;
         varying vec2 vUv;
         void main() {
           float h = clamp((vWorldPos.y - 0.84) / 1.28, 0.0, 1.0);
-          float beam = pow(1.0 - h, 1.6);
-          float edge = 0.75 + 0.25 * sin(vUv.x * 18.8496);
-          gl_FragColor = vec4(uColor, beam * edge * uOpacity);
+          float beam = pow(1.0 - h, 1.7);
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+          float facing = abs(dot(normalize(vNormalW), viewDir));
+          // Soft silhouette: dense inside the beam, fading to nothing at the cone rim.
+          float soft = pow(facing, 1.1);
+          float strips = 0.88 + 0.12 * sin(vUv.x * 25.1327 + h * 2.0);
+          gl_FragColor = vec4(uColor, beam * soft * strips * uOpacity);
         }
       `,
     });
@@ -447,7 +482,7 @@ export class Basement {
     cone.name = 'LampCone';
     this.root.add(cone);
 
-    const count = 520;
+    const count = 420;
     const positions = new Float32Array(count * 3);
     const speeds = new Float32Array(count * 3);
     let seed = 424242;
@@ -469,10 +504,10 @@ export class Basement {
     geo.setAttribute('position', new BufferAttribute(positions, 3));
     const mat = new PointsMaterial({
       color: 0xffe1b8,
-      size: 0.018,
+      size: 0.012,
       map: makeDustSprite() ?? undefined,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.36,
       depthWrite: false,
       blending: AdditiveBlending,
       sizeAttenuation: true,
@@ -646,18 +681,18 @@ export class Basement {
     this.flickerValue = Math.max(0, Math.min(1.2, (1 + n1) * dropout));
 
     const effective = this.lampLevel * this.flickerValue;
-    if (this.spot) this.spot.intensity = 24 * effective;
-    if (this.lampPoint) this.lampPoint.intensity = 1.8 * effective;
-    if (this.hemi) this.hemi.intensity = 0.3 + 0.12 * effective;
-    if (this.fillDir) this.fillDir.intensity = 0.38 + 0.1 * effective;
+    if (this.spot) this.spot.intensity = 6.5 * effective;
+    if (this.lampPoint) this.lampPoint.intensity = 0.75 * effective;
+    if (this.hemi) this.hemi.intensity = 0.54 + 0.16 * effective;
+    if (this.fillDir) this.fillDir.intensity = 0.62 + 0.18 * effective;
     if (this.cradleFill) {
       const pulse = this.cradleHighlightVisible ? 1.1 + 0.25 * Math.sin(elapsed * 4.5) : 1;
-      this.cradleFill.intensity = (this.cradleHighlightVisible ? 3.4 : 2.2) * pulse;
+      this.cradleFill.intensity = (this.cradleHighlightVisible ? 2.8 : 1.5) * pulse;
     }
     for (const entry of this.bulbMaterials) {
       entry.mat.emissiveIntensity = entry.baseIntensity * effective;
     }
-    if (this.coneMat) this.coneMat.uniforms.uOpacity.value = 0.095 * effective;
+    if (this.coneMat) this.coneMat.uniforms.uOpacity.value = 0.155 * effective;
     if (this.cradleHighlightMat) {
       this.cradleHighlightMat.opacity = this.cradleHighlightVisible ? 0.3 + 0.12 * Math.sin(elapsed * 4.5) : 0;
     }
@@ -687,7 +722,7 @@ export class Basement {
     }
     const eased = this.doorOpenProgress * this.doorOpenProgress * (3 - 2 * this.doorOpenProgress);
     if (this.doorNode) this.doorNode.rotation.y = this.doorBaseRotationY + DOOR.openingAngle * eased;
-    if (this.doorLight) this.doorLight.intensity = 18 * eased;
+    if (this.doorLight) this.doorLight.intensity = 5.5 * eased;
     if (this.doorGlow) (this.doorGlow.material as MeshBasicMaterial).opacity = 0.92 * Math.min(1, eased * 1.4);
 
     for (let i = 0; i < this.notes.length; i += 1) {
