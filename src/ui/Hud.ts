@@ -122,6 +122,10 @@ export class Hud {
   private lastTrustTone = '';
   private lastObjective = -1;
   private lastAsleep: boolean | null = null;
+  private lastNotesCount = -1;
+  private lastSleepPct = -1;
+  private lastSleepShown = false;
+  private lastDotsKey = '';
   private noteOpen = false;
   private helpOpen = false;
   private pauseOpen = false;
@@ -219,6 +223,24 @@ export class Hud {
       if (modalOpen || el.classList.contains('hidden')) el.setAttribute('aria-hidden', 'true');
       else el.removeAttribute('aria-hidden');
     }
+    // Stacked dialogs (e.g. help opened over pause): only the topmost stays
+    // exposed to assistive tech; dialogs underneath become inert.
+    const top = this.topModal();
+    const dialogs: Array<[HTMLElement, boolean]> = [
+      [this.noteModal, this.noteOpen],
+      [this.helpModal, this.helpOpen],
+      [this.pauseMenu, this.pauseOpen],
+      [this.endingScreen, this.endingOpen],
+    ];
+    for (const [el, open] of dialogs) {
+      if (open && el === top) {
+        el.removeAttribute('aria-hidden');
+        el.removeAttribute('inert');
+      } else {
+        el.setAttribute('aria-hidden', 'true');
+        el.toggleAttribute('inert', open || !el.classList.contains('hidden'));
+      }
+    }
   }
 
   private openDialog(modal: HTMLElement, initialFocus: HTMLElement | null, fallback: HTMLElement | null = null): void {
@@ -289,7 +311,7 @@ export class Hud {
     this.syncBackgroundAria();
   }
 
-  enterGame(canVR: boolean): void {
+  enterGame(canVR: boolean, showOnboarding = true): void {
     this.title.classList.add('hidden');
     this.hud.classList.remove('hidden');
     this.btnVrPause.classList.toggle('hidden', !canVR);
@@ -299,7 +321,19 @@ export class Hud {
     this.lastObjective = -1;
     this.lastAsleep = null;
     this.lastTrust = -1;
-    this.showOnboarding();
+    this.lastNotesCount = -1;
+    this.lastSleepPct = -1;
+    this.lastSleepShown = false;
+    this.lastDotsKey = '';
+    if (showOnboarding) {
+      this.showOnboarding();
+    } else {
+      // Returning to an already-finished story ("Осмотреться", XR exit): never flash the intro card.
+      window.clearTimeout(this.onboardingTimer);
+      this.onboardingVisible = false;
+      this.onboardingHint.classList.add('hidden');
+      this.onboardingHint.classList.remove('is-leaving');
+    }
     this.syncBackgroundAria();
   }
 
@@ -399,11 +433,15 @@ export class Hud {
       this.objectiveTitle.textContent = state.asleep ? 'Пупс уснул' : def.title;
       this.objectiveHint.textContent = state.asleep ? 'Тишина. Только музыкальная шкатулка и свет из открытой двери.' : def.hint;
     }
-    for (let i = 0; i < this.dotEls.length; i += 1) {
-      const id = OBJECTIVES[i].id;
-      const done = state.completed.includes(id);
-      this.dotEls[i].classList.toggle('done', done);
-      this.dotEls[i].classList.toggle('current', !done && i === state.objectiveIndex && !state.asleep);
+    const dotsKey = `${state.objectiveIndex}:${state.asleep ? 1 : 0}:${state.completed.join(',')}`;
+    if (dotsKey !== this.lastDotsKey) {
+      this.lastDotsKey = dotsKey;
+      for (let i = 0; i < this.dotEls.length; i += 1) {
+        const id = OBJECTIVES[i].id;
+        const done = state.completed.includes(id);
+        this.dotEls[i].classList.toggle('done', done);
+        this.dotEls[i].classList.toggle('current', !done && i === state.objectiveIndex && !state.asleep);
+      }
     }
 
     if (state.trust !== this.lastTrust) {
@@ -421,21 +459,30 @@ export class Hud {
       }
       this.lastTrustTone = tone;
     }
-    this.notesCounter.textContent = `Записки: ${state.notesRead.length} / ${state.notesTotal}`;
-    this.notesCounter.setAttribute('aria-label', `Прочитано записок: ${state.notesRead.length} из ${state.notesTotal}`);
-    this.notesCounter.classList.toggle(
-      'notes-complete',
-      state.notesTotal > 0 && state.notesRead.length >= state.notesTotal,
-    );
+    if (state.notesRead.length !== this.lastNotesCount) {
+      this.lastNotesCount = state.notesRead.length;
+      this.notesCounter.textContent = `Записки: ${state.notesRead.length} / ${state.notesTotal}`;
+      this.notesCounter.setAttribute('aria-label', `Прочитано записок: ${state.notesRead.length} из ${state.notesTotal}`);
+      this.notesCounter.classList.toggle(
+        'notes-complete',
+        state.notesTotal > 0 && state.notesRead.length >= state.notesTotal,
+      );
+    }
 
     const showSleep = state.inCradle || state.lullabyProgress > 0.01 || state.asleep;
-    this.sleepCard.classList.toggle('hidden', !showSleep);
+    if (showSleep !== this.lastSleepShown) {
+      this.lastSleepShown = showSleep;
+      this.sleepCard.classList.toggle('hidden', !showSleep);
+    }
     if (showSleep) {
       const pct = state.asleep ? 100 : Math.round(state.lullabyProgress * 100);
-      this.sleepValue.textContent = `${pct}%`;
-      this.sleepFill.style.width = `${Math.max(0, pct)}%`;
-      this.sleepBarWrap.setAttribute('aria-valuenow', String(pct));
-      this.sleepBarWrap.setAttribute('aria-valuetext', `${pct}%`);
+      if (pct !== this.lastSleepPct) {
+        this.lastSleepPct = pct;
+        this.sleepValue.textContent = `${pct}%`;
+        this.sleepFill.style.width = `${Math.max(0, pct)}%`;
+        this.sleepBarWrap.setAttribute('aria-valuenow', String(pct));
+        this.sleepBarWrap.setAttribute('aria-valuetext', `${pct}%`);
+      }
     }
 
     if (state.completed.length >= 1) this.dismissOnboarding();

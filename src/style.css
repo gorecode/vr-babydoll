@@ -1474,11 +1474,10 @@ kbd {
   .hud-buttons {
     align-self: flex-end;
   }
+  /* On narrow phones the stacked top HUD would cover Pups on the table and touch
+     controls are not available, so the intro card is hidden on small screens. */
   .onboarding-hint {
-    padding: 10px 13px 11px;
-  }
-  .onboarding-steps li {
-    font-size: 0.8rem;
+    display: none;
   }
   .toast-stack {
     bottom: 150px;

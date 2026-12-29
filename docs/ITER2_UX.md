@@ -55,7 +55,7 @@
 
 - `npm ci` — зависимости установлены.
 - `npm run typecheck` — без ошибок.
-- `npm test` — 19 тестов Vitest прошли.
+- `npm test` — 22 теста Vitest прошли (актуально на итерацию 2; после слияния итерации 2 — 22).
 - `npm run build` — production-сборка успешна.
 - `npx playwright test tests/ui-polish.spec.ts tests/title-and-help.spec.ts tests/notes-pose-pause.spec.ts` — 12 тестов Playwright прошли (headless Chrome, SwiftShader WebGL).
 

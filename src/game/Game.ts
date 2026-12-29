@@ -505,7 +505,7 @@ export class Game {
   private stayAfterEnding(): void {
     this.hud.hideEnding();
     if (this.phase !== 'playing') return;
-    this.hud.enterGame(this.canVR);
+    this.hud.enterGame(this.canVR, false);
     this.keys.clear();
     this.grab = null;
     this.hoverAnchor = null;
@@ -1710,7 +1710,7 @@ export class Game {
       this.camera.fov = 64;
       this.camera.updateProjectionMatrix();
       this.resizeDesktop();
-      this.hud.enterGame(this.canVR);
+      this.hud.enterGame(this.canVR, this.progress.completed.size === 0 && !this.progress.asleep);
       if (this.progress.asleep && !this.endingShown) this.showEnding();
     } else if (this.phase === 'title') {
       this.setupTitleCamera();
