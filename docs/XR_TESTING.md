@@ -1,0 +1,74 @@
+# XR-тестирование «ПУПС» · автоматический mock-стенд
+
+- **Дата:** 29.12.2026
+- **Ветка / база:** `review/iter4-xr` от `main` `d3599bf`
+- **Файлы итерации:** `tests/xr-mock.spec.ts` (новый), `tests/xr-helpers.ts` (новый), `docs/XR_TESTING.md` (этот отчёт). `src/`, `index.html`, `style.css`, `package.json`, `playwright.config.ts` и существующие тесты не изменялись.
+- **Окружение:** Linux, Node v24.22.2, Playwright 1.66.1, `/usr/bin/google-chrome` headless (`--no-sandbox --ignore-gpu-blocklist --enable-webgl --use-gl=angle --use-angle=swiftshader`), production-сборка `npm run build`, `?quality=low`. Локальный прогон — через отдельный preview на свободном порту `4271` (временный конфиг вне репозитория), чтобы не конфликтовать с чужими портами; сам spec использует `baseURL`/`webServer` из `playwright.config.ts` и в общем прогоне идёт на `127.0.0.1:4173`.
+
+## Методика: вариант A (полный фейковый WebXR)
+
+В среде нет VR-железа и настоящего WebXR-рантайма, поэтому в `page.addInitScript` до загрузки модулей подменяется WebXR API:
+
+- `navigator.xr` (`XRSystem`): `isSessionSupported('immersive-vr') → true`, `requestSession('immersive-vr')` возвращает фейковую `XRSession`.
+- `XRSession`: `updateRenderState`, `requestReferenceSpace`, `requestAnimationFrame`/`cancelAnimationFrame`, `addEventListener`/`removeEventListener`, `inputSources` (2 контроллера с `gamepad.axes`), `end()`. Кадры идут по таймеру ~16 мс; перед каждым кадром вызываются тестовые позы/аниматор, затем колбэк Three.js.
+- `XRFrame`: `getViewerPose` (две XR-вьюхи с позой головы `(0, 1.6, 0)` и перспективной проекционной матрицей), `getPose` (targetRay/grip позы контроллеров), `getJointPose` (суставы hand-tracking: `wrist`, `index-finger-metacarpal`, `pinky-finger-metacarpal`, `index-finger-phalanx-proximal`, `index-finger-tip`, `thumb-tip` и др.).
+- `XRWebGLLayer`: фейковый слой с `framebuffer = null` (дефолтный framebuffer) и уменьшенным swapchain `256×160`; `XRWebGLBinding` отключён, `WebGLRenderingContext.prototype.makeXRCompatible` замокан.
+
+Благодаря этому **реально исполняется** штатный `Three.js WebXRManager`, а не только поля `Game`:
+
+1. `#btn-vr-title` → `Game.enterVR()` (`src/game/Game.ts:1873`) → `navigator.xr.requestSession` → `renderer.xr.setSession(session)` (`Game.ts:1887`): `WebXRManager` создаёт `XRWebGLLayer`, запрашивает reference space, запускает свой XR animation loop и эмитит `sessionstart`.
+2. `sessionstart` → `Game.onXRStart()` (`Game.ts:1894`): переход с титула в `playing`, `xrActive`, `body.xr-active`, `playerRig` на полу, `onXRStart` обнуляет `xr.connected/selecting`, скрывает desktop-руки.
+3. Каждый XR-кадр `WebXRManager.onAnimationFrame` обновляет `cameraXR` из `getViewerPose`, а `WebXRController.update` — матрицы `controllers[i]`, `grips[i]` и `handSpaces[i].joints` из `inputSources`, `frame.getPose` и `frame.getJointPose`; затем вызывается `Game.frame()` → `Game.updateXR(dt)` (`Game.ts:2041`) и `updateWorld`.
+4. `session`-события `selectstart`/`selectend` проходят через `WebXRManager` → `controller.dispatchEvent` → `Game.onXRSelectStart(i)` / `onXRSelectEnd(i)` (`Game.ts:2170`, `2231`).
+5. Внутри исполняются `Game.getXRPoint` (`2015`), `poseTrackedHand` (`1954`), `xrGestureTick` (`2145`), `Pups.pick`/`pickNear`/`beginGrab`/`dragGrab`/`endGrab`/`gentlePutDown` (`src/game/Pups.ts:580–820`), локомоция по `gamepad.axes` через `resolvePlayerMove` (`world.ts`).
+6. `end()` фейковой сессии → `WebXRManager.onSessionEnd` → `sessionend` → `Game.onXREnd()` (`Game.ts:1918`): `cancelGrabSafely` → `Pups.gentlePutDown`, скрытие XR-ригов, `resolvePlayerMove`, восстановление desktop-камеры/FOV/размера через `resizeDesktop()`, `hud.enterGame(...)`, `showEnding()` при сне. `onResize` во время презентации игнорируется (`Game.ts:2329`).
+
+### Ускорение под SwiftShader
+
+На software WebGL полноразмерный XR-кадр занимает ~1–2 с, поэтому в стенде:
+
+- swapchain фейкового `XRWebGLLayer` — `256×160`;
+- первые **два** XR-кадра реально рисуются через `renderer.render` (в тесте 1 это проверяется счётчиком `__xrRealRenders ≥ 2`);
+- после этого `renderer.render` пропускает только растрирование, а весь `WebXRManager`/`Game.frame`/`updateXR` продолжает идти на ~60 fps. Это тестовое ускорение не подменяет игровую логику XR-веток.
+
+В тесте выхода из XR состояние сна (`progress.asleep`, `endingVariant`) выставляется напрямую, чтобы проверить ветку `onXREnd → showEnding()` без 4,5-секундной колыбельной; сам жест поглаживания/`lullabyProgress` проверяется отдельно в сценарии колыбели.
+
+## Таблица сценариев
+
+| # | Сценарий | Что проверяется | Статус |
+|---|---|---|---|
+| 1 | Доступность VR, вход и выход | `canVR=true`, кнопка «Играть в гарнитуре» видна; клик → `onXRStart`/`enterVR`: `phase=playing`, `xrActive`, `body.xr-active`, `isPresenting`, `playerRig.y=0`, desktop-руки скрыты, камера от XR-позы `y≈1.6`, реальные XR-кадры отрисованы; `onResize` во время сессии не трогает XR-canvas `256×160`; `session.end()` → `onXREnd`: `xrActive=false`, класс снят, XR-риги скрыты, desktop-камера/FOV/размер и `camera.aspect` восстановлены под новый viewport `900×560` | **pass** |
+| 2 | Луч контроллера: захват, блокировка, покачивание, бережное опускание | `selectstart` правым контроллером по торсу → `pick` + `beginGrab` (`grab.anchorId=torso`); подъём → `carried`; `selectstart`/`selectend` левым контроллером игнорируются (`xr.selecting=1`, захват не снят); плавное покачивание ±6 см → `rockHalfCycles≥2`, цель `hold` и рост trust; опускание к столу и `selectend` → `endGrab`, без `cry` и без штрафа, `inCradle=false`, `selecting=null` | **pass** |
+| 3 | Луч контроллера: перенос в колыбель + жест поглаживания | Захват торса, подъём, перенос луча к колыбели, `selectend` → `inCradle=true`, позиция у `(-2.9, -2.4)`, цель `cradle`; hand-tracking левой руки (`enableHands`) + движение указательного пальца над головой в колыбели → `xrGestureTick` в ветке `isInCradle` заполняет `lullabyProgress>0.03`, Пупс ещё не спит | **pass** |
+| 4 | Hand-tracking: поза кисти, щипок, pickNear и щекотка | `enableHands(1)` → Three заполняет `handSpaces[1].joints` из `getJointPose`; `poseTrackedHand` строит корректный базис (кватернион ~180° вокруг Y), `trackedRigs[1]` виден, grip/line скрыты; смена расстояния thumb-tip↔index-tip меняет curl (`<0.4` → `>+0.2`); `pickNear` + `selectstart` рукой берёт торс; `updateXR` двигает цель по index-finger-tip → `carried`; возврат и `selectend` → отпускание без `cry`; колебания пальца над животом → `xrGestureTick` завершает `touch` и `tickle`, trust ≥48 | **pass** |
+| 5 | XR-локомоция | Стик правого контроллера (`axes[3]=-1`) двигает `playerRig` со спавна `z=2.25` вперёд и останавливает у стола (`0.75 < z < 0.9`, `x≈0`); стик левого (`axes[2]=1`) уводит вправо до стены комнаты и клампится (`4.0 ≤ x ≤ 4.06`), `y=0` | **pass** |
+| 6 | Выход из XR при активном захвате и после сна | Захват+подъём торса → `endSession()`: `grab=null`, `carried=false`, `falling=false`, `reaction≠cry`, trust не упал (`gentlePutDown` через `cancelGrabSafely`), XR-риги и презентация сняты, камера/размер восстановлены; повторный вход из паузы (`#btn-pause-vr`), `asleep=true` + `endSession()` → `endingShown=true`, экран финала виден, заголовок «Пупс уснул» | **pass** |
+
+**Итог прогона:** `tests/xr-mock.spec.ts` — **6/6 passed** (~1.1 мин на загруженной машине; на чистом раннере быстрее). `npm run typecheck` — без ошибок, `npm test` — **22/22 passed**, `npm run build` — успешно. Существующие сценарии (`title-and-help`, `ui-polish`, `regressions`) прогнаны отдельно на свободном порту без правок конфига (результат — см. раздел «Регрессии» ниже).
+
+## Найденные дефекты
+
+**Подтверждённых дефектов XR-кода в покрытых сценариях не выявлено** — все 6 сценариев проходят без assertion-ошибок и без `pageerror`.
+
+Статические наблюдения (не воспроизведены как баг, не блокируют итерацию):
+
+- `src/game/Game.ts:174,1883`: поле `xrStartFromTitle` выставляется, но нигде не читается; `xrSaved` (`257,1899,1950`) сохраняется и очищается, но также не используется — мёртвое состояние, на поведение не влияет.
+- `src/game/Game.ts:2176–2196`: в `onXRSelectStart` при раннем `return` (записка прочитана) `xr.selecting` остаётся равным индексу до `selectend`. В реальном WebXR `selectstart` всегда сопровождается `selectend`, поэтому это не подтверждено как баг; в покрытых сценариях не проявляется.
+
+## Что остаётся непроверенным
+
+- **Реальный WebXR API и шлем** (Chrome/OpenXR/SteamVR, Meta Quest, Pico и т.п.): получение разрешения на XR, реальный compositor/swapchain, стерео-рендер и позиционные позы головы/контроллеров, `local-floor`/`bounded-floor` на устройстве, `visibilityState`/потеря фокуса в шлеме.
+- **Реальное hand-tracking железо**: шум и просадки суставов, разные реализации `XRHand` (наличие/отсутствие metacarpal-суставов), pinch-события Three (в игре используются собственные `selectstart`/`selectend` и оценка curl по thumb/index tip).
+- **Профили контроллеров**: кнопки `gamepad.buttons`, squeeze, реальные осями стиков (в тестах подаются только `axes[2..3]`), вибрация/хаптика, несколько раскладок left/right.
+- **XR-производительность и комфорт**: FPS в шлеме, foveation, latency, render scale, реальная стоимость hand-tracking, читаемость UI/текста в шлеме, пространственный звук. Стенд намеренно рисует XR-кадры в `256×160` и после первых двух кадров пропускает растеризацию.
+- **Записки в XR** (наведение лучом/пальцем на `note1..note3`, ранний `return` в `onXRSelectStart`) — код ветки прочитан, но отдельный сценарий чтения записок в XR не добавлен.
+- **Выход из XR при сне через полный игровой путь**: в тесте 6 сон выставлен напрямую; полный жест поглаживания до `asleep=true` в XR проверен только по росту `lullabyProgress` (тест 3), без ожидания 5,2-секундного перехода к финалу.
+
+## Регрессии
+
+- `npm run typecheck` — pass.
+- `npm run build` — pass.
+- `npm test` — 22/22 pass.
+- `npx playwright test tests/xr-mock.spec.ts` — 6/6 pass.
+- `title-and-help.spec.ts` + `ui-polish.spec.ts` + `regressions.spec.ts` — **10/10 passed** (2.0 мин), прогон на отдельном preview-порту `4271` с неизменённым конфигом репозитория.
+- Суммарное время `tests/xr-mock.spec.ts` — ~66 с (в пределах бюджета 60–90 с; каждый сценарий ~10–13 с на загруженной машине).
