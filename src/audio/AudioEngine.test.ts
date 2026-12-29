@@ -1,19 +1,376 @@
-import { describe, expect, it } from 'vitest';
-import { AudioEngine } from './AudioEngine';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AudioEngine, audio, type SfxName } from './AudioEngine';
 
-describe('AudioEngine stub', () => {
-  it('does not throw without Web Audio API', async () => {
+const ALL_SFX: SfxName[] = [
+  'giggle',
+  'cry',
+  'coo',
+  'grab',
+  'release',
+  'tickle',
+  'gasp',
+  'paper',
+  'lamp',
+  'door',
+  'music_box',
+  'thud',
+  'success',
+  'whisper',
+];
+
+class FakeAudioParam {
+  value: number;
+  calls: Array<{ method: string; value: number; time: number }> = [];
+
+  constructor(value = 0) {
+    this.value = value;
+  }
+
+  setValueAtTime(value: number, time: number): FakeAudioParam {
+    this.calls.push({ method: 'setValueAtTime', value, time });
+    this.value = value;
+    return this;
+  }
+
+  linearRampToValueAtTime(value: number, time: number): FakeAudioParam {
+    this.calls.push({ method: 'linearRampToValueAtTime', value, time });
+    this.value = value;
+    return this;
+  }
+
+  exponentialRampToValueAtTime(value: number, time: number): FakeAudioParam {
+    if (!(value > 0)) {
+      throw new RangeError('exponentialRampToValueAtTime target must be positive');
+    }
+    this.calls.push({ method: 'exponentialRampToValueAtTime', value, time });
+    this.value = value;
+    return this;
+  }
+
+  cancelScheduledValues(time: number): FakeAudioParam {
+    this.calls.push({ method: 'cancelScheduledValues', value: 0, time });
+    return this;
+  }
+
+  setTargetAtTime(value: number, time: number, _timeConstant: number): FakeAudioParam {
+    this.calls.push({ method: 'setTargetAtTime', value, time });
+    this.value = value;
+    return this;
+  }
+}
+
+class FakeAudioNode {
+  connections: unknown[] = [];
+  disconnectCount = 0;
+
+  connect<T>(destination: T): T {
+    this.connections.push(destination);
+    return destination;
+  }
+
+  disconnect(): void {
+    this.disconnectCount++;
+    this.connections = [];
+  }
+}
+
+class FakeGainNode extends FakeAudioNode {
+  gain = new FakeAudioParam(1);
+}
+
+class FakeOscillatorNode extends FakeAudioNode {
+  type = 'sine';
+  frequency = new FakeAudioParam(440);
+  started = false;
+  stopped = false;
+  onended: (() => void) | null = null;
+
+  start(_when = 0): void {
+    this.started = true;
+  }
+
+  stop(_when = 0): void {
+    this.stopped = true;
+  }
+}
+
+class FakeBufferSourceNode extends FakeAudioNode {
+  buffer: FakeAudioBuffer | null = null;
+  loop = false;
+  started = false;
+  stopped = false;
+  onended: (() => void) | null = null;
+
+  start(_when = 0, _offset = 0): void {
+    this.started = true;
+  }
+
+  stop(_when = 0): void {
+    this.stopped = true;
+  }
+}
+
+class FakeBiquadFilterNode extends FakeAudioNode {
+  type = 'lowpass';
+  frequency = new FakeAudioParam(350);
+  Q = new FakeAudioParam(1);
+}
+
+class FakeConvolverNode extends FakeAudioNode {
+  buffer: FakeAudioBuffer | null = null;
+  normalize = true;
+}
+
+class FakeAudioBuffer {
+  readonly duration: number;
+  private readonly channels: Float32Array[];
+
+  constructor(channels: number, length: number, sampleRate: number) {
+    this.duration = length / sampleRate;
+    this.channels = Array.from({ length: channels }, () => new Float32Array(length));
+  }
+
+  getChannelData(channel: number): Float32Array {
+    return this.channels[channel] ?? this.channels[0];
+  }
+}
+
+class FakeAudioContext {
+  static instances: FakeAudioContext[] = [];
+
+  state: AudioContextState = 'suspended';
+  sampleRate = 8000;
+  currentTime = 0;
+  destination = new FakeAudioNode();
+  created: FakeAudioNode[] = [];
+  closed = false;
+
+  constructor() {
+    FakeAudioContext.instances.push(this);
+  }
+
+  createGain(): FakeGainNode {
+    const node = new FakeGainNode();
+    this.created.push(node);
+    return node;
+  }
+
+  createOscillator(): FakeOscillatorNode {
+    const node = new FakeOscillatorNode();
+    this.created.push(node);
+    return node;
+  }
+
+  createBufferSource(): FakeBufferSourceNode {
+    const node = new FakeBufferSourceNode();
+    this.created.push(node);
+    return node;
+  }
+
+  createBiquadFilter(): FakeBiquadFilterNode {
+    const node = new FakeBiquadFilterNode();
+    this.created.push(node);
+    return node;
+  }
+
+  createConvolver(): FakeConvolverNode {
+    const node = new FakeConvolverNode();
+    this.created.push(node);
+    return node;
+  }
+
+  createBuffer(channels: number, length: number, sampleRate: number): FakeAudioBuffer {
+    return new FakeAudioBuffer(channels, length, sampleRate);
+  }
+
+  resume(): Promise<void> {
+    this.state = 'running';
+    return Promise.resolve();
+  }
+
+  suspend(): Promise<void> {
+    this.state = 'suspended';
+    return Promise.resolve();
+  }
+
+  close(): Promise<void> {
+    this.closed = true;
+    this.state = 'closed';
+    return Promise.resolve();
+  }
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  FakeAudioContext.instances = [];
+});
+
+describe('AudioEngine without AudioContext', () => {
+  it('does not throw and keeps public flags mutable', async () => {
+    vi.stubGlobal('AudioContext', undefined);
+    vi.stubGlobal('webkitAudioContext', undefined);
     const engine = new AudioEngine();
+    expect(engine.muted).toBe(false);
+
     await expect(engine.unlock()).resolves.toBeUndefined();
+    await expect(engine.unlock()).resolves.toBeUndefined();
+
+    expect(() => {
+      engine.startAmbient();
+      engine.setLampLevel(0.5);
+      engine.setMasterVolume(0.6);
+      engine.setMuted(true);
+      engine.startMusicBox();
+      engine.startHeartbeat(72);
+      engine.stopAmbient();
+      engine.stopMusicBox();
+      engine.stopHeartbeat();
+      for (const name of ALL_SFX) {
+        engine.playSfx(name);
+        engine.playSfx(name, { volume: 0.5, pitch: 1.2 });
+      }
+      engine.dispose();
+      engine.dispose();
+    }).not.toThrow();
+
+    expect(engine.muted).toBe(true);
+    engine.setMuted(false);
+    expect(engine.muted).toBe(false);
+  });
+
+  it('exports a singleton instance', () => {
+    expect(audio).toBeInstanceOf(AudioEngine);
+  });
+});
+
+describe('AudioEngine with a fake AudioContext', () => {
+  it('creates the context lazily once and is safe before/after unlock', async () => {
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    const engine = new AudioEngine();
+
     expect(() => {
       engine.startAmbient();
       engine.playSfx('giggle');
-      engine.setMuted(true);
-      engine.setLampLevel(0.5);
       engine.startMusicBox();
-      engine.stopMusicBox();
-      engine.dispose();
+      engine.startHeartbeat(64);
     }).not.toThrow();
-    expect(engine.muted).toBe(true);
+    expect(FakeAudioContext.instances).toHaveLength(0);
+
+    await engine.unlock();
+    expect(FakeAudioContext.instances).toHaveLength(1);
+    const ctx = FakeAudioContext.instances[0];
+    expect(ctx.state).toBe('running');
+
+    await engine.unlock();
+    expect(FakeAudioContext.instances).toHaveLength(1);
+
+    engine.dispose();
+  });
+
+  it('applies muted and master volume to the master gain', async () => {
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    const engine = new AudioEngine();
+    engine.setMuted(true);
+    engine.setMasterVolume(0.4);
+    await engine.unlock();
+
+    const ctx = FakeAudioContext.instances[0];
+    const master = ctx.created[0] as FakeGainNode;
+    expect(master.gain.value).toBe(0);
+
+    engine.setMuted(false);
+    expect(engine.muted).toBe(false);
+    expect(
+      master.gain.calls.some(
+        (call) => call.method === 'linearRampToValueAtTime' && call.value === 0.4,
+      ),
+    ).toBe(true);
+
+    engine.setMasterVolume(2);
+    expect(
+      master.gain.calls.some(
+        (call) => call.method === 'linearRampToValueAtTime' && call.value === 1,
+      ),
+    ).toBe(true);
+
+    engine.dispose();
+  });
+
+  it('starts and stops ambient, lamp hum, music box and heartbeat safely', async () => {
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    const engine = new AudioEngine();
+    await engine.unlock();
+    const ctx = FakeAudioContext.instances[0];
+
+    const beforeAmbient = ctx.created.length;
+    engine.startAmbient();
+    const afterAmbient = ctx.created.length;
+    expect(afterAmbient).toBeGreaterThan(beforeAmbient);
+
+    // Repeated start is idempotent and creates no extra nodes.
+    engine.startAmbient();
+    expect(ctx.created.length).toBe(afterAmbient);
+
+    expect(() => {
+      engine.setLampLevel(0);
+      engine.setLampLevel(0.25);
+      engine.setLampLevel(1);
+      engine.setLampLevel(120);
+    }).not.toThrow();
+    expect(ctx.created.length).toBe(afterAmbient);
+
+    engine.stopAmbient();
+    engine.stopAmbient();
+
+    engine.startMusicBox();
+    const afterMusic = ctx.created.length;
+    expect(afterMusic).toBeGreaterThan(afterAmbient);
+    engine.startMusicBox();
+    expect(ctx.created.length).toBe(afterMusic);
+    engine.stopMusicBox();
+    engine.stopMusicBox();
+
+    engine.startHeartbeat(90);
+    const afterHeartbeat = ctx.created.length;
+    expect(afterHeartbeat).toBeGreaterThan(afterMusic);
+    engine.startHeartbeat(120);
+    expect(ctx.created.length).toBe(afterHeartbeat);
+    engine.stopHeartbeat();
+    engine.stopHeartbeat();
+
+    engine.dispose();
+  });
+
+  it('plays every SFX with volume/pitch options and disconnects all nodes on dispose', async () => {
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    const engine = new AudioEngine();
+    await engine.unlock();
+    const ctx = FakeAudioContext.instances[0];
+
+    for (const name of ALL_SFX) {
+      const before = ctx.created.length;
+      expect(() => {
+        engine.playSfx(name, { volume: 0.8, pitch: 1.1 });
+      }).not.toThrow();
+      expect(ctx.created.length).toBeGreaterThan(before);
+    }
+
+    const silent = ctx.created.length;
+    engine.playSfx('giggle', { volume: 0 });
+    expect(ctx.created.length).toBe(silent);
+    expect(() => engine.playSfx('unknown' as SfxName)).not.toThrow();
+
+    engine.startAmbient();
+    engine.startMusicBox();
+    engine.startHeartbeat(60);
+    engine.dispose();
+
+    expect(ctx.closed).toBe(true);
+    expect(ctx.created.every((node) => node.disconnectCount >= 1)).toBe(true);
+
+    // The engine can be unlocked again after dispose.
+    await engine.unlock();
+    expect(FakeAudioContext.instances).toHaveLength(2);
+    engine.dispose();
   });
 });
