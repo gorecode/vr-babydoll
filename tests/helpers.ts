@@ -61,6 +61,9 @@ export async function waitForState(
   timeout = 45_000,
   arg?: unknown,
 ): Promise<PupsState> {
+  // Software WebGL on shared CI runners can render at <1 fps: never let a state
+  // wait give up sooner than 45 s, even if a scenario passed a shorter timeout.
+  const effectiveTimeout = Math.max(timeout, 45_000);
   await page.waitForFunction(
     ({ src, arg: a }) => {
       const api = (window as unknown as { __PUPS__?: { getState: () => PupsState } }).__PUPS__;
@@ -70,7 +73,7 @@ export async function waitForState(
       return fn(api.getState(), a);
     },
     { src: predicate.toString(), arg },
-    { timeout, polling: 120 },
+    { timeout: effectiveTimeout, polling: 120 },
   );
   return getState(page);
 }
