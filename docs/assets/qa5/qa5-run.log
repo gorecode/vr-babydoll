@@ -1,0 +1,48 @@
+PASS A1 title real GLB :: {"pups":false,"base":false}
+PASS A2 title heading & start visible
+PASS A3 title no overflow :: overflow=0
+PASS A4 help has phone section + P photo key :: phone=true P=true
+PASS A5 start playing HUD + onboarding :: trust=40
+PASS A6 pause Esc opens
+PASS A7 pause Esc closes
+PASS A8 desktop objective hint keeps ЛКМ :: Подойди к столу. Наведи руку на Пупса и задержи её на нём. Зажми ЛКМ, чтобы взять или потянуть.
+PASS A9 photo mode state+class+aria :: {"body":true,"pm":true,"aria":"true"}
+PASS A10 photo mode hides HUD/toasts/hands :: {"hiddenAll":true,"hands":true,"vis":{"#objective-card":false,"#trust-card":false,"#prompt-bar":false,"#controls-ribbon":false,"#toast-stack":false,"#pointer-ring":false,"#hover-label":false,"#onboarding-hint":false}}
+PASS A11 photo exit hint visible & pointer-events none :: {"d":"block","pe":"none"}
+PASS A12 photo LMB on Pups no grab/touch :: {"grab":null,"carried":false,"completed":[]}
+PASS A13 photo LMB on note does not open :: {"noteOpen":false}
+PASS A14 photo WASD moves :: d=0.19
+PASS A15 photo RMB drag changes yaw :: dyaw=-0.320
+PASS A16 Esc exits photo, no pause, HUD back :: {"pm":false,"pause":false,"hud":true}
+PASS A17 #btn-photo toggles + aria-pressed :: true/false
+PASS A18 blur resets photo mode
+PASS A19 pause resets photo mode
+PASS A20 restart resets photo + HUD back
+PASS A21 photo blocked during grab with toast :: {"pm":false,"toast":"Сначала отпусти Пупса"}
+PASS A22 ending resets photo mode and shows ending :: {"pm":false,"endingVisible":true}
+PASS A23 stay after ending restores playing HUD, photo off :: {"phase":"playing","pm":false}
+PASS A24 photo toggle works after stay
+PASS A25 photo mode keeps stats overlay, exit button not overlapped :: {"statsVisible":true,"statsBox":{"x":610.78125,"y":10,"width":218.4375,"height":77.75},"btnBox":{"x":1370,"y":30,"width":40,"height":40},"overlap":false}
+PASS A26 exit button clickable in photo+stats
+PASS A27 desktop console/pageerror clean
+PASS A28 adaptive render scale works in photo mode (DPR2 high) :: {"scaled":true,"pixelRatio":1.75,"errors":[]}
+PASS B1 touch mode active
+PASS B2 touch hint touch no mouse words :: {"title":"Коснись Пупса","hint":"Коснись Пупса пальцем и задержи его на нём; кнопка \"Рука: хватать\" — взять или потянуть","bad":false,"good":true}
+PASS B2 touch hint tickle no mouse words :: {"title":"Рассмеши Пупса","hint":"Води пальцем по животу или пяточкам без нажатия — он засмеётся","bad":false,"good":true}
+PASS B2 touch hint hold no mouse words :: {"title":"Возьми на руки и покачай","hint":"Переключи \"Рука: хватать\", схвати Пупса за торс, приподними и плавно покачай; не дёргай резко","bad":false,"good":true}
+PASS B2 touch hint cradle no mouse words :: {"title":"Уложи в колыбель","hint":"Отнеси Пупса к колыбели у дальней стены, наведи и отпусти палец","bad":false,"good":true}
+PASS B2 touch hint lullaby no mouse words :: {"title":"Убаюкай","hint":"Води пальцем по голове или животику Пупса в колыбели, пока он не уснёт","bad":false,"good":true}
+PASS B3 touch #btn-photo visible >=44 :: {"x":182,"y":237.453125,"width":44,"height":44}
+PASS B4 touch photo hides HUD keeps joy, hides desktop hint :: {"aria":"true","obj":false,"prompt":false,"ribbon":false,"hint":false,"joy":true}
+PASS B5 touch photo drag rotates camera :: dyaw=-0.378
+PASS B6 touch photo toggle off restores HUD
+PASS B7 stats portrait does not overlap joystick/prompt :: {"st":{"x":194.8125,"y":656,"width":187.1875,"height":70},"joy":{"x":14,"y":694,"width":132,"height":132},"prom":{"x":158,"y":772,"width":218,"height":60},"ovP":{"joy":false,"prom":false}}
+PASS B8 stats portrait updates & no overflow :: {"changed":true,"overflowP":0}
+PASS B9 stats landscape does not overlap joystick/prompt/photo :: {"st":{"x":656,"y":8,"width":180,"height":64.375},"joy":{"x":10,"y":276,"width":104,"height":104},"prom":{"x":327.84375,"y":342,"width":298.3125,"height":40},"photoB":{"x":690,"y":100,"width":44,"height":44},"ovL":{"joy":false,"prom":false,"photo":false}}
+PASS B10 stats landscape no overflow :: overflow=0
+PASS B11 touch console/pageerror clean
+PASS C1 touch grab lifts Pups (before cancel) :: {"carried":true,"grab":{"anchorId":"torso","mode":"body","lifted":true,"handSpeed":0.12927814686356406}}
+PASS C2 touchCancel lowers gently: grab=null carried=false, trust not dropped, no cry :: {"trustBeforeCancel":40,"trustAfter":40,"reaction":null,"grab":null,"carried":false}
+FAIL C3 touchCancel while held near cradle: gentle, no trust loss/cry :: {"trustBefore2":40,"trustAfter":33,"reaction":"cry","inCradle":false,"pos":[-2.7189565795991673,0.012,-0.30655544312163024]}
+PASS C4 touch cancel console clean
+SUMMARY {"total":47,"pass":46,"fail":1,"failed":[{"name":"C3 touchCancel while held near cradle: gentle, no trust loss/cry","ok":false,"detail":"{\"trustBefore2\":40,\"trustAfter\":33,\"reaction\":\"cry\",\"inCradle\":false,\"pos\":[-2.7189565795991673,0.012,-0.30655544312163024]}"}]}

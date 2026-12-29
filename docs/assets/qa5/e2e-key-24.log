@@ -1,0 +1,60 @@
+
+Running 24 tests using 1 worker
+
+(node:2068131) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓   1 tests/photo-touch-hints.spec.ts:46:3 › Фоторежим (десктоп) › P скрывает HUD, руки и указатель; ходьба и обзор работают, взаимодействие отключено (20.9s)
+  ✓   2 tests/photo-touch-hints.spec.ts:125:3 › Фоторежим (десктоп) › Esc выходит без паузы; #btn-photo переключает; пауза, blur и рестарт сбрасывают фоторежим (12.5s)
+  ✘   3 tests/photo-touch-hints.spec.ts:179:3 › Фоторежим (десктоп) › вход в фоторежим во время захвата блокируется тостом (1.0m)
+(node:2167380) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓   4 tests/photo-touch-hints.spec.ts:215:3 › Touch-подсказки целей и кнопка фото › objective-hint без ЛКМ/ПКМ, кнопка фото ≥44px и переключает режим; обзор в фоторежиме работает (10.6s)
+  ✓   5 tests/qa4-fixes.spec.ts:27:3 › Исправления QA итерации 4 › pointercancel во время touch-переноски бережно опускает Пупса без штрафа (10.4s)
+  ✓   6 tests/qa4-fixes.spec.ts:57:3 › Исправления QA итерации 4 › оверлей ?stats=1 не перекрывает джойстик на телефоне (portrait и landscape) (7.0s)
+  ✓   7 tests/regressions.spec.ts:5:3 › Регрессии по QA-отчёту › повторная щекотка после кулдауна, H во время захвата и blur не роняют Пупса (33.2s)
+  ✓   8 tests/title-and-help.spec.ts:5:3 › Титульный экран, справка и запуск › загружает реальные GLB, открывает помощь и запускает игру (7.3s)
+  ✓   9 tests/title-and-help.spec.ts:35:3 › Титульный экран, справка и запуск › узкий экран: титул и HUD не ломаются (4.5s)
+  ✓  10 tests/touch.spec.ts:65:3 › Сенсорное управление (телефон/планшет) › джойстик двигает игрока (5.7s)
+  ✓  11 tests/touch.spec.ts:101:3 › Сенсорное управление (телефон/планшет) › драг по пустому месту меняет yaw (5.8s)
+  ✓  12 tests/touch.spec.ts:122:3 › Сенсорное управление (телефон/планшет) › режим «гладить»: касание и щекотка торса дают touch и giggle (9.5s)
+  ✓  13 tests/touch.spec.ts:154:3 › Сенсорное управление (телефон/планшет) › режим «хватать»: драг торса поднимает Пупса, отпускание опускает; рестарт сбрасывает режим (11.3s)
+  ✓  14 tests/touch.spec.ts:196:3 › Сенсорное управление (телефон/планшет) › тап по записке открывает модалку (5.4s)
+  ✓  15 tests/touch.spec.ts:216:3 › Сенсорное управление (телефон/планшет) › раскладка 390×844 и 844×390: без переполнения, джойстик не перекрывает prompt-bar и кнопки (4.5s)
+  ✓  16 tests/touch.spec.ts:275:3 › Сенсорное управление (телефон/планшет) › справка содержит раздел «Телефон / планшет» и touch-подсказки (4.7s)
+  ✓  17 tests/touch.spec.ts:294:3 › Десктоп без touch-режима › touch-кнопка и джойстик скрыты, разметка не перехватывает мышь (4.4s)
+  ✓  18 tests/ui-polish.spec.ts:5:3 › UX-полировка: онбординг, доступность, раскладка › приветственная подсказка видна после старта и закрывается кнопкой (7.8s)
+  ✓  19 tests/ui-polish.spec.ts:23:3 › UX-полировка: онбординг, доступность, раскладка › приветственная подсказка исчезает после первого действия (7.7s)
+  ✓  20 tests/ui-polish.spec.ts:35:3 › UX-полировка: онбординг, доступность, раскладка › справка содержит актуальные клавиши и честный VR-раздел (5.3s)
+  ✓  21 tests/ui-polish.spec.ts:55:3 › UX-полировка: онбординг, доступность, раскладка › фокус входит в модалку, удерживается в ней и возвращается (6.0s)
+  ✓  22 tests/ui-polish.spec.ts:91:3 › UX-полировка: онбординг, доступность, раскладка › шкала сна и тосты доступны для скринридера (4.3s)
+  ✓  23 tests/ui-polish.spec.ts:108:5 › UX-полировка: онбординг, доступность, раскладка › раскладка 1920×1080: без переполнения и критичных перекрытий (8.7s)
+  ✓  24 tests/ui-polish.spec.ts:108:5 › UX-полировка: онбординг, доступность, раскладка › раскладка 1366×768: без переполнения и критичных перекрытий (8.6s)
+
+
+  1) tests/photo-touch-hints.spec.ts:179:3 › Фоторежим (десктоп) › вход в фоторежим во время захвата блокируется тостом 
+
+    TimeoutError: page.waitForFunction: Timeout 45000ms exceeded.
+
+       at helpers.ts:67
+
+      65 |   // wait give up sooner than 45 s, even if a scenario passed a shorter timeout.
+      66 |   const effectiveTimeout = Math.max(timeout, 45_000);
+    > 67 |   await page.waitForFunction(
+         |              ^
+      68 |     ({ src, arg: a }) => {
+      69 |       const api = (window as unknown as { __PUPS__?: { getState: () => PupsState } }).__PUPS__;
+      70 |       if (!api) return false;
+        at baseWaitForState (/home/enikey/.paseo/worktrees/23t3jlwd/review-iter6-qa/tests/helpers.ts:67:14)
+        at waitForState (/home/enikey/.paseo/worktrees/23t3jlwd/review-iter6-qa/tests/photo-touch-hints.spec.ts:31:10)
+        at /home/enikey/.paseo/worktrees/23t3jlwd/review-iter6-qa/tests/photo-touch-hints.spec.ts:191:11
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ../../../../../../tmp/opencode/test-results/photo-touch-hints-Фоторежи-00af9--захвата-блокируется-тостом/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ../../../../../../tmp/opencode/test-results/photo-touch-hints-Фоторежи-00af9--захвата-блокируется-тостом/error-context.md
+
+  1 failed
+    tests/photo-touch-hints.spec.ts:179:3 › Фоторежим (десктоп) › вход в фоторежим во время захвата блокируется тостом 
+  23 passed (4.5m)
+EXIT=1
