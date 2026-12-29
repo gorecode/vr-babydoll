@@ -1,0 +1,14 @@
+body {
+  margin: 0;
+  background: #0b0c0a;
+  color: #e8dcc2;
+  font-family: Georgia, 'Times New Roman', serif;
+}
+
+#boot {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  letter-spacing: 0.08em;
+  opacity: 0.7;
+}

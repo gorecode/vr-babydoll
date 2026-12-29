@@ -1,0 +1,28 @@
+{
+  "name": "vr-babydoll",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "ПУПС — интерактивная WebXR/Three.js сцена с риггед-куклой в заброшенном подвале",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "check:assets": "node scripts/check-assets.mjs"
+  },
+  "dependencies": {
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "@types/three": "0.188.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "3.2.7"
+  }
+}
