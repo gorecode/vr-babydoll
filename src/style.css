@@ -842,6 +842,8 @@ kbd {
 
 .hud-buttons {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
   pointer-events: auto;
 }
@@ -882,6 +884,93 @@ kbd {
 #quality-icon {
   font-size: 0.68rem;
   letter-spacing: 0.08em;
+}
+
+#photo-icon {
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.icon-btn.is-active {
+  border-color: var(--amber);
+  background: rgba(215, 160, 90, 0.2);
+  color: #fff4e2;
+}
+
+/* ───────────── Photo mode ───────────── */
+
+.photo-ui {
+  display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 14;
+  padding: calc(18px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));
+  pointer-events: none;
+}
+
+body.photo-mode .photo-ui {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.photo-exit-hint {
+  padding: 7px 12px;
+  border: 1px solid rgba(238, 227, 202, 0.16);
+  background: rgba(9, 10, 8, 0.42);
+  color: rgba(238, 227, 202, 0.78);
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  pointer-events: none;
+  backdrop-filter: blur(6px);
+}
+
+.photo-exit-hint kbd {
+  font-size: 0.62rem;
+}
+
+body.touch-mode .photo-exit-hint {
+  display: none;
+}
+
+/* In photo mode the world stays interactive for camera/walking, while HUD
+   cards, hints, pointer, hands and toasts are hidden; only the photo toggle
+   (and a tiny exit hint on desktop) stays on screen. */
+body.photo-mode #hud .hud-left,
+body.photo-mode #hud .status-cluster > :not(.hud-buttons),
+body.photo-mode #hud .hud-buttons > :not(#btn-photo),
+body.photo-mode #hud .hud-bottom,
+body.photo-mode #hud .toast-stack,
+body.photo-mode #hud #pointer-ring,
+body.photo-mode #hud #hover-label {
+  display: none !important;
+}
+
+body.photo-mode #hud .hud-buttons {
+  position: fixed;
+  top: calc(var(--pad) + env(safe-area-inset-top));
+  right: calc(var(--pad) + env(safe-area-inset-right));
+  z-index: 16;
+  pointer-events: auto;
+}
+
+body.photo-mode #btn-photo {
+  opacity: 0.55;
+}
+
+body.photo-mode #btn-photo:hover,
+body.photo-mode #btn-photo:focus-visible {
+  opacity: 1;
+}
+
+body.touch-mode.photo-mode #btn-photo {
+  width: 44px;
+  height: 44px;
+  opacity: 0.8;
 }
 
 /* toasts */

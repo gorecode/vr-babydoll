@@ -17,6 +17,7 @@ export interface HudCallbacks {
   onNoteClose(): void;
   onEndingStay(): void;
   onHandModeToggle(): void;
+  onPhotoToggle(): void;
 }
 
 export interface EndingSummary {
@@ -36,6 +37,14 @@ function byId<T extends HTMLElement>(id: string): T {
   if (!el) throw new Error(`[Hud] missing element #${id}`);
   return el as T;
 }
+
+const TOUCH_OBJECTIVE_HINTS: Record<string, string> = {
+  touch: 'Коснись Пупса пальцем и задержи его на нём; кнопка "Рука: хватать" — взять или потянуть',
+  tickle: 'Води пальцем по животу или пяточкам без нажатия — он засмеётся',
+  hold: 'Переключи "Рука: хватать", схвати Пупса за торс, приподними и плавно покачай; не дёргай резко',
+  cradle: 'Отнеси Пупса к колыбели у дальней стены, наведи и отпусти палец',
+  lullaby: 'Води пальцем по голове или животику Пупса в колыбели, пока он не уснёт',
+};
 
 const TRUST_MOODS: Array<[number, string]> = [
   [25, 'испуган и плачет'],
@@ -105,6 +114,7 @@ export class Hud {
   private readonly btnPauseSound = byId<HTMLButtonElement>('btn-pause-sound');
   private readonly btnPauseQuality = byId<HTMLButtonElement>('btn-pause-quality');
   private readonly btnHandMode = byId<HTMLButtonElement>('btn-hand-mode');
+  private readonly btnPhoto = byId<HTMLButtonElement>('btn-photo');
   private readonly btnSound = byId<HTMLButtonElement>('btn-sound');
   private readonly btnQuality = byId<HTMLButtonElement>('btn-quality');
   private readonly btnMenu = byId<HTMLButtonElement>('btn-menu');
@@ -132,6 +142,7 @@ export class Hud {
   private helpOpen = false;
   private pauseOpen = false;
   private endingOpen = false;
+  private photoOpen = false;
   private toastTimers = new Set<number>();
   private onboardingVisible = false;
   private onboardingTimer = 0;
@@ -168,6 +179,7 @@ export class Hud {
     this.btnQuality.addEventListener('click', () => this.cb.onQualityToggle());
     this.btnPauseQuality.addEventListener('click', () => this.cb.onQualityToggle());
     this.btnHandMode.addEventListener('click', () => this.cb.onHandModeToggle());
+    this.btnPhoto.addEventListener('click', () => this.cb.onPhotoToggle());
     // Clicking the dimmed backdrop closes the note (not the ending).
     this.noteModal.addEventListener('click', (e) => {
       if (e.target === this.noteModal) this.cb.onNoteClose();
@@ -218,6 +230,10 @@ export class Hud {
       e.preventDefault();
       first.focus({ preventScroll: true });
     }
+  }
+
+  private get touchMode(): boolean {
+    return document.body.classList.contains('touch-mode');
   }
 
   private syncBackgroundAria(): void {
@@ -434,7 +450,10 @@ export class Hud {
       const def = state.objective;
       this.objectiveStep.textContent = `Цель ${def.step} · шаг ${state.objectiveIndex + 1} из ${OBJECTIVES.length}`;
       this.objectiveTitle.textContent = state.asleep ? 'Пупс уснул' : def.title;
-      this.objectiveHint.textContent = state.asleep ? 'Тишина. Только музыкальная шкатулка и свет из открытой двери.' : def.hint;
+      const hint = this.touchMode ? (TOUCH_OBJECTIVE_HINTS[def.id] ?? def.hint) : def.hint;
+      this.objectiveHint.textContent = state.asleep
+        ? 'Тишина. Только музыкальная шкатулка и свет из открытой двери.'
+        : hint;
     }
     const dotsKey = `${state.objectiveIndex}:${state.asleep ? 1 : 0}:${state.completed.join(',')}`;
     if (dotsKey !== this.lastDotsKey) {
@@ -587,9 +606,26 @@ export class Hud {
     );
   }
 
+  setPhotoMode(active: boolean): void {
+    this.photoOpen = active;
+    document.body.classList.toggle('photo-mode', active);
+    this.btnPhoto.setAttribute('aria-pressed', String(active));
+    this.btnPhoto.classList.toggle('is-active', active);
+    this.btnPhoto.title = active ? 'Выйти из фоторежима (P)' : 'Фоторежим (P)';
+    if (active) {
+      this.setPointerVisible(false);
+      this.setHoverLabel(null);
+    }
+  }
+
+  get isPhotoMode(): boolean {
+    return this.photoOpen;
+  }
+
   setXRActive(active: boolean): void {
     document.body.classList.toggle('xr-active', active);
     if (active) {
+      this.setPhotoMode(false);
       this.setPointerVisible(false);
       this.closePause();
       this.closeHelp();
@@ -597,13 +633,14 @@ export class Hud {
   }
 
   /** Debug helper used by tests. */
-  getStateForTests(): { noteOpen: boolean; helpOpen: boolean; pauseOpen: boolean; endingOpen: boolean; prompt: string } {
+  getStateForTests(): { noteOpen: boolean; helpOpen: boolean; pauseOpen: boolean; endingOpen: boolean; prompt: string; photoOpen: boolean } {
     return {
       noteOpen: this.noteOpen,
       helpOpen: this.helpOpen,
       pauseOpen: this.pauseOpen,
       endingOpen: this.endingOpen,
       prompt: this.lastPrompt,
+      photoOpen: this.photoOpen,
     };
   }
 }

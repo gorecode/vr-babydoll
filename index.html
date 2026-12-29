@@ -143,6 +143,9 @@
               >
                 Рука: гладить
               </button>
+              <button id="btn-photo" class="icon-btn" type="button" aria-label="Фоторежим" aria-pressed="false" title="Фоторежим (P)">
+                <span id="photo-icon" aria-hidden="true">◉</span>
+              </button>
               <button id="btn-sound" class="icon-btn" type="button" aria-label="Включить или выключить звук" title="Звук (M)">
                 <span id="sound-icon">♪</span>
               </button>
@@ -165,6 +168,7 @@
             <span><kbd>ЛКМ</kbd> взять / согнуть</span>
             <span><kbd>E</kbd> записка</span>
             <span><kbd>R</kbd> сбросить позу</span>
+            <span><kbd>P</kbd> фото</span>
           </div>
           <div class="controls-ribbon touch-controls-ribbon touch-only" id="touch-controls-ribbon" aria-hidden="true">
             <span>Джойстик — идти</span>
@@ -184,6 +188,11 @@
         <div id="pointer-ring" class="pointer-ring hidden" aria-hidden="true"></div>
         <div id="hover-label" class="hover-label hidden" aria-hidden="true"></div>
       </section>
+
+      <!-- ───── Photo mode exit hint ───── -->
+      <div id="photo-ui" class="photo-ui" aria-hidden="true">
+        <div id="photo-exit-hint" class="photo-exit-hint">Фоторежим · <kbd>P</kbd> — выйти</div>
+      </div>
 
       <!-- ───── Reading note ───── -->
       <div id="note-modal" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="note-title">
@@ -218,6 +227,7 @@
                 <li><kbd>R</kbd> — вернуть ручки, ножки и голову в исходную позу</li>
                 <li><kbd>H</kbd> или <kbd>F1</kbd> — эта памятка, <kbd>Esc</kbd> — пауза и меню</li>
                 <li><kbd>G</kbd> — качество графики (высокое / низкое), <kbd>M</kbd> — звук</li>
+                <li><kbd>P</kbd> — фоторежим: скрыть интерфейс и руки, камера и ходьба работают; <kbd>P</kbd> или <kbd>Esc</kbd> — выйти</li>
               </ul>
             </div>
             <div>
@@ -229,6 +239,7 @@
                 <li>В режиме «гладить» поставь палец на Пупса и веди по животу, щёчкам или пяточкам — это касание и щекотка; 3D-рука следует за пальцем.</li>
                 <li>В режиме «хватать» потяни пальцем торс, ручку, ножку или голову — Пупс поднимется; отпусти палец, чтобы опустить или уложить в колыбель.</li>
                 <li>Коснись пальцем записки, чтобы прочитать её.</li>
+                <li>Кнопка <em>«Фото»</em> (или <kbd>P</kbd>) — фоторежим без интерфейса; джойстик и обзор продолжают работать, повторное нажатие возвращает HUD.</li>
               </ul>
               <h3>VR (WebXR)</h3>
               <ul class="key-list">
