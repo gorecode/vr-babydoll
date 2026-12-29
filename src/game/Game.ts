@@ -240,6 +240,11 @@ export class Game {
   private audioUnlocked = false;
   private lampOverride: number | null = null;
 
+  // footsteps (desktop/touch and XR locomotion)
+  private stepAccum = 0;
+  private stepSide = -1;
+  private xrStepAccum = 0;
+
   // adaptive render scale + perf stats
   private basePixelRatio = 1;
   private highPixelRatio = 1;
@@ -278,6 +283,10 @@ export class Game {
   private readonly _q1 = new Quaternion();
   private readonly _q2 = new Quaternion();
   private readonly _e1 = new Euler();
+  private readonly _panPos = new Vector3();
+  private readonly _panDir = new Vector3();
+  private readonly _panRight = new Vector3();
+  private readonly _panQ = new Quaternion();
 
   // reusable camera basis / desktop hand / XR scratch objects
   private readonly _camPos = new Vector3();
@@ -719,6 +728,9 @@ export class Game {
     this.elapsedRun = 0;
     this.bobAmp = 0;
     this.bobTime = 0;
+    this.stepAccum = 0;
+    this.stepSide = -1;
+    this.xrStepAccum = 0;
     this.keys.clear();
     this.looking = false;
     this.resetTouchInput();
@@ -768,6 +780,8 @@ export class Game {
     if (this.grab) this.cancelGrabSafely();
     this.keys.clear();
     this.looking = false;
+    this.stepAccum = 0;
+    this.xrStepAccum = 0;
     this.resetTouchInput();
     this.hud.openPause();
   }
@@ -801,8 +815,12 @@ export class Game {
     if (this.phase !== 'playing' || this.grab || this.hud.isPaused) return;
     const note = this.progress.readNote(id);
     if (!note) return;
+    const marker = this.basement.getNoteById(id);
+    const notePan = marker
+      ? this.panForPoint(marker.mesh.position.x, marker.mesh.position.y, marker.mesh.position.z, 0.8)
+      : 0;
     this.basement.markNoteCollected(id);
-    audio.playSfx('paper', { volume: 0.8 });
+    audio.playSfx('paper', { volume: 0.8, pan: notePan });
     const index = NOTES.findIndex((n) => n.id === id);
     if (!this.xrActive) {
       this.hud.openNote(note, Math.max(0, index));
@@ -844,7 +862,7 @@ export class Game {
     this.pups.react('surprise');
     this.basement.setCradleHighlight(true);
     this.basement.flickerBurst(0.35);
-    audio.playSfx('grab', { volume: 0.6 });
+    audio.playSfx('grab', { volume: 0.6, pan: this.pupsPan() });
     this.processProgressEvents();
   }
 
@@ -852,15 +870,15 @@ export class Game {
     this.progress.endCarry(placed, dropHeight);
     this.basement.setCradleHighlight(false);
     if (placed) {
-      audio.playSfx('coo', { volume: 0.6 });
+      audio.playSfx('coo', { volume: 0.6, pan: this.pupsPan() });
     } else if (dropHeight <= 0.2) {
-      audio.playSfx('release', { volume: 0.5 });
+      audio.playSfx('release', { volume: 0.5, pan: this.pupsPan() });
     }
     this.processProgressEvents();
   }
 
   private onPupsLanded(hard: boolean): void {
-    audio.playSfx('thud', { volume: hard ? 0.95 : 0.5 });
+    audio.playSfx('thud', { volume: hard ? 0.95 : 0.5, pan: this.pupsPan() });
     this.basement.flickerBurst(hard ? 0.8 : 0.3);
     if (hard) this.addShake(0.45, 0.55);
   }
@@ -891,23 +909,23 @@ export class Game {
       case 'objective':
         this.hud.pulseObjective();
         this.hud.toast(`Готово: ${event.def.doneText}`, 'good', 3200);
-        if (event.index >= 2) audio.playSfx('success', { volume: 0.55 });
+        if (event.index >= 2) audio.playSfx('success', { volume: 0.55, pan: this.cradlePan() });
         break;
       case 'toast':
         this.hud.toast(event.text, event.tone, 4200);
         break;
       case 'coo':
-        audio.playSfx('coo', { volume: 0.75 });
+        audio.playSfx('coo', { volume: 0.75, pan: this.pupsPan() });
         break;
       case 'giggle':
         this.pups.react('giggle');
-        audio.playSfx('giggle', { volume: 0.9 });
+        audio.playSfx('giggle', { volume: 0.9, pan: this.pupsPan() });
         this.hud.toast('Пупс заливисто смеётся!', 'good', 2400);
         this.basement.flickerBurst(0.3);
         break;
       case 'cry':
         this.pups.react('cry');
-        audio.playSfx('cry', { volume: 0.9 });
+        audio.playSfx('cry', { volume: 0.9, pan: this.pupsPan() });
         this.basement.flickerBurst(1.3);
         this.addShake(0.3, 0.45);
         break;
@@ -941,7 +959,7 @@ export class Game {
     this.basement.setDoorTarget(true);
     this.basement.flickerBurst(0.8);
     this.lampOverride = 0.36;
-    audio.playSfx('success', { volume: 0.5 });
+    audio.playSfx('success', { volume: 0.5, pan: this.cradlePan() });
     audio.startMusicBox();
     audio.stopHeartbeat();
     this.endingCountdown = 5.2;
@@ -953,6 +971,7 @@ export class Game {
   private onBlur(): void {
     this.keys.clear();
     this.looking = false;
+    this.stepAccum = 0;
     this.resetTouchInput();
     this.setPhotoMode(false);
     // Losing focus mid-carry must not count as a drop: lower Pups gently instead.
@@ -1408,7 +1427,7 @@ export class Game {
       lastFlipAt: 0,
       startedAt: this.visualTime,
     };
-    audio.playSfx('grab', { volume: 0.45, pitch: 1.05 });
+    audio.playSfx('grab', { volume: 0.45, pitch: 1.05, pan: this.pupsPan() });
     this.hoverAnchor = null;
     this.hoverNote = null;
     this.hasHover = false;
@@ -1420,7 +1439,7 @@ export class Game {
     this.grab = null;
     this.pups.endGrab();
     this.hasPrevGesturePoint = false;
-    audio.playSfx('release', { volume: 0.35 });
+    audio.playSfx('release', { volume: 0.35, pan: this.pupsPan() });
     this.processProgressEvents();
   }
 
@@ -1434,7 +1453,7 @@ export class Game {
     this.pups.gentlePutDown();
     this.hasPrevGesturePoint = false;
     this.basement.setCradleHighlight(false);
-    audio.playSfx('release', { volume: 0.35 });
+    audio.playSfx('release', { volume: 0.35, pan: this.pupsPan() });
     this.processProgressEvents();
   }
 
@@ -1529,15 +1548,27 @@ export class Game {
       moveZ = ((fz * forward + rz * strafe) / inputLen) * mag;
     }
     const speed = 1.9;
-    const nx = this.playerPos.x + moveX * speed * dt;
-    const nz = this.playerPos.z + moveZ * speed * dt;
-    const resolved = resolvePlayerMove(this.playerPos.x, this.playerPos.z, nx, nz);
+    const prevX = this.playerPos.x;
+    const prevZ = this.playerPos.z;
+    const nx = prevX + moveX * speed * dt;
+    const nz = prevZ + moveZ * speed * dt;
+    const resolved = resolvePlayerMove(prevX, prevZ, nx, nz);
     this.playerPos.x = resolved.x;
     this.playerPos.z = resolved.z;
+    const movedDist = Math.hypot(this.playerPos.x - prevX, this.playerPos.z - prevZ);
 
     const moving = inputLen > 0.06;
     this.bobAmp = approach(this.bobAmp, moving ? 1 : 0, 7, dt);
     if (moving) this.bobTime += dt * 7.2;
+    if (moving && dt > 0 && movedDist > 1e-4) {
+      this.stepAccum += movedDist;
+      if (this.stepAccum >= 0.6) {
+        this.stepAccum %= 0.6;
+        this.playFootstep(this.photoMode ? 0.13 : 0.24);
+      }
+    } else {
+      this.stepAccum = 0;
+    }
     const bob = Math.sin(this.bobTime) * 0.014 * this.bobAmp;
     // Very quiet idle breathing/sway: keeps the camera alive without fighting the aim.
     const breathe = Math.sin(this.visualTime * 1.45) * 0.0042 + Math.sin(this.visualTime * 0.63 + 1.1) * 0.0018;
@@ -1545,6 +1576,36 @@ export class Game {
     this.playerRig.position.set(this.playerPos.x, 0, this.playerPos.z);
     this.camera.position.set(sway, SPAWN.eyeHeight + bob + breathe, 0);
     this.camera.quaternion.setFromEuler(this._e1.set(this.pitch, this.yaw, 0, 'YXZ'));
+  }
+
+  /** Project camera-to-point direction onto camera right, clamped to ±maxPan. */
+  private panForPoint(x: number, y: number, z: number, maxPan = 0.8): number {
+    this.camera.getWorldPosition(this._panPos);
+    this.camera.getWorldQuaternion(this._panQ);
+    this._panRight.set(1, 0, 0).applyQuaternion(this._panQ);
+    this._panDir.set(x - this._panPos.x, y - this._panPos.y, z - this._panPos.z);
+    const dist = this._panDir.length();
+    if (dist < 1e-4) return 0;
+    const lateral = MathUtils.clamp(this._panDir.dot(this._panRight) / dist, -1, 1);
+    return MathUtils.clamp(lateral * maxPan, -maxPan, maxPan);
+  }
+
+  private pupsPan(maxPan = 0.8): number {
+    const p = this.pups.root.position;
+    return this.panForPoint(p.x, p.y + 0.2, p.z - 0.12, maxPan);
+  }
+
+  private cradlePan(maxPan = 0.7): number {
+    return this.panForPoint(CRADLE_POSITION.x, CRADLE_POSITION.y + 0.15, CRADLE_POSITION.z, maxPan);
+  }
+
+  private playFootstep(volume: number): void {
+    this.stepSide = -this.stepSide;
+    audio.playSfx('footstep', {
+      volume,
+      pitch: 0.92 + (Math.random() - 0.5) * 0.06,
+      pan: this.stepSide * 0.08,
+    });
   }
 
   private setupTitleCamera(): void {
@@ -2347,6 +2408,7 @@ export class Game {
       this.beginPlayingState();
     }
     this.xrActive = true;
+    this.xrStepAccum = 0;
     this.setPhotoMode(false);
     this.xrSaved = { x: this.playerPos.x, z: this.playerPos.z, yaw: this.yaw, pitch: this.pitch };
     this.keys.clear();
@@ -2370,6 +2432,7 @@ export class Game {
   private onXREnd(): void {
     if (this.grab) this.cancelGrabSafely();
     this.xrActive = false;
+    this.xrStepAccum = 0;
     document.body.classList.remove('xr-active');
     this.hud.setXRActive(false);
     if (this.xr) {
@@ -2498,6 +2561,7 @@ export class Game {
 
     // Locomotion: thumbstick on either controller.
     const session = this.renderer.xr.getSession();
+    let stickActive = false;
     if (session) {
       for (const source of session.inputSources) {
         const gp = source.gamepad;
@@ -2518,12 +2582,28 @@ export class Game {
         const dir = forward.multiplyScalar(-my).addScaledVector(right, mx);
         const speed = 1.6 * dt;
         const pos = this.playerRig.position;
-        const resolved = resolvePlayerMove(pos.x, pos.z, pos.x + dir.x * speed, pos.z + dir.z * speed);
+        const prevX = pos.x;
+        const prevZ = pos.z;
+        const resolved = resolvePlayerMove(prevX, prevZ, prevX + dir.x * speed, prevZ + dir.z * speed);
         pos.x = resolved.x;
         pos.z = resolved.z;
+        stickActive = true;
+        if (!this.progress.asleep && !this.hud.isPaused && dt > 0) {
+          const moved = Math.hypot(pos.x - prevX, pos.z - prevZ);
+          if (moved > 1e-4) {
+            this.xrStepAccum += moved;
+            if (this.xrStepAccum >= 0.6) {
+              this.xrStepAccum %= 0.6;
+              this.playFootstep(0.24);
+            }
+          }
+        } else {
+          this.xrStepAccum = 0;
+        }
         break;
       }
     }
+    if (!stickActive) this.xrStepAccum = 0;
 
     let anySelectingHands = false;
     for (let i = 0; i < 2; i += 1) {
@@ -2676,7 +2756,7 @@ export class Game {
       lastFlipAt: 0,
       startedAt: this.visualTime,
     };
-    audio.playSfx('grab', { volume: 0.45 });
+    audio.playSfx('grab', { volume: 0.45, pan: this.pupsPan() });
     xr.handSpeed = 0;
   }
 

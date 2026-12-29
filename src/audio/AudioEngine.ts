@@ -24,7 +24,8 @@ export type SfxName =
   | 'music_box'
   | 'thud'
   | 'success'
-  | 'whisper';
+  | 'whisper'
+  | 'footstep';
 
 type AudioCtxCtor = new (options?: AudioContextOptions) => AudioContext;
 
@@ -364,6 +365,9 @@ export class AudioEngine {
           break;
         case 'whisper':
           this.synthWhisper(voice, t, volume, pitch, pan);
+          break;
+        case 'footstep':
+          this.synthFootstep(voice, t, volume, pitch, pan);
           break;
       }
       if (voice.endSource) {
@@ -1978,6 +1982,48 @@ export class AudioEngine {
       sheenv.gain.exponentialRampToValueAtTime(0.012, when + 0.16);
       sheenv.gain.exponentialRampToValueAtTime(0.0001, when + 1.1);
     }
+  }
+
+  /** Very soft concrete footstep: low thump plus quiet band-limited sole shuffle. */
+  private synthFootstep(v: Voice, t: number, volume: number, pitch: number, pan: number): void {
+    const out = this.sfxOut(v, volume, pan);
+    // Low-frequency thump (~60–90 Hz, ~60 ms).
+    const thump = this.voiceOsc(v, 'sine', 78 * pitch, t, t + 0.085);
+    glide(thump.frequency, t, 82 * pitch, 58 * pitch, 0.055);
+    const thumpEnv = this.voiceGain(v, 0);
+    thump.connect(thumpEnv);
+    thumpEnv.connect(out);
+    thumpEnv.gain.setValueAtTime(0.0001, t);
+    thumpEnv.gain.exponentialRampToValueAtTime(0.18, t + 0.007);
+    thumpEnv.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
+
+    const body = this.voiceOsc(v, 'triangle', 62 * pitch, t, t + 0.075);
+    const bodyLp = this.voiceFilter(v, 'lowpass', 170 * pitch, 0.7);
+    const bodyEnv = this.voiceGain(v, 0);
+    body.connect(bodyLp);
+    bodyLp.connect(bodyEnv);
+    bodyEnv.connect(out);
+    expEnvelope(bodyEnv.gain, t, 0.06, 0.009, 0.055);
+
+    // Soft sole shuffle, kept narrow and quiet.
+    const scuff = this.voiceNoise(v, t + 0.01, t + 0.13);
+    const scuffBp = this.voiceFilter(v, 'bandpass', 820 * pitch, 0.85);
+    scuffBp.frequency.setValueAtTime(safeFreq(700 * pitch), t + 0.01);
+    scuffBp.frequency.exponentialRampToValueAtTime(safeFreq(1050 * pitch), t + 0.065);
+    const scuffEnv = this.voiceGain(v, 0);
+    scuff.connect(scuffBp);
+    scuffBp.connect(scuffEnv);
+    scuffEnv.connect(out);
+    expEnvelope(scuffEnv.gain, t + 0.01, 0.024, 0.02, 0.085);
+
+    // Barely-there low noise floor glues the step into the concrete room.
+    const grit = this.voiceNoise(v, t, t + 0.07);
+    const gritLp = this.voiceFilter(v, 'lowpass', 230 * pitch, 0.7);
+    const gritEnv = this.voiceGain(v, 0);
+    grit.connect(gritLp);
+    gritLp.connect(gritEnv);
+    gritEnv.connect(out);
+    expEnvelope(gritEnv.gain, t, 0.03, 0.006, 0.05);
   }
 
   private synthWhisper(v: Voice, t: number, volume: number, pitch: number, pan: number): void {
