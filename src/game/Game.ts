@@ -59,6 +59,23 @@ interface GrabSession {
   startedAt: number;
 }
 
+interface XRPointInfo {
+  point: Vector3;
+  forward: Vector3;
+  origin: Vector3;
+  isHands: boolean;
+}
+
+interface PerfState {
+  fps: number;
+  frameMs: number;
+  calls: number;
+  triangles: number;
+  pixelRatio: number;
+  autoScaled: boolean;
+  quality: QualityMode;
+}
+
 interface XRState {
   controllers: Object3D[];
   grips: Object3D[];
@@ -175,6 +192,7 @@ export class Game {
   private lastLookY = 0;
   private activeHand: 'R' | 'L' = 'R';
   private readonly hands: Record<'R' | 'L', HandRig>;
+  private readonly handRigs: HandRig[];
   private readonly handVisualPos: Record<'R' | 'L', Vector3>;
   private readonly handVisualQuat: Record<'R' | 'L', Quaternion>;
   private readonly handTargetPos: Record<'R' | 'L', Vector3>;
@@ -209,6 +227,30 @@ export class Game {
   private audioUnlocked = false;
   private lampOverride: number | null = null;
 
+  // adaptive render scale + perf stats
+  private basePixelRatio = 1;
+  private highPixelRatio = 1;
+  private autoScaled = false;
+  private adaptiveEnabled = true;
+  private adaptiveEmaMs = 0;
+  private adaptiveSlowMs = 0;
+  private adaptiveFresh = true;
+  private adaptiveToastShown = false;
+  private perf: PerfState = {
+    fps: 0,
+    frameMs: 0,
+    calls: 0,
+    triangles: 0,
+    pixelRatio: 1,
+    autoScaled: false,
+    quality: 'high',
+  };
+  private perfFrames = 0;
+  private perfElapsed = 0;
+  private statsEl: HTMLDivElement | null = null;
+  private statsStyle: HTMLStyleElement | null = null;
+  private statsAccum = 0;
+
   // XR
   private xrActive = false;
   private xr: XRState | null = null;
@@ -224,6 +266,38 @@ export class Game {
   private readonly _q2 = new Quaternion();
   private readonly _e1 = new Euler();
 
+  // reusable camera basis / desktop hand / XR scratch objects
+  private readonly _camPos = new Vector3();
+  private readonly _camDir = new Vector3();
+  private readonly _camRight = new Vector3();
+  private readonly _camUp = new Vector3();
+  private readonly _camQ = new Quaternion();
+  private readonly _handForward = new Vector3();
+  private readonly _handUp = new Vector3();
+  private readonly _handDir = new Vector3();
+  private readonly _handBack = new Vector3();
+  private readonly _gesturePoint = new Vector3();
+  private readonly _xrV1 = new Vector3();
+  private readonly _xrV2 = new Vector3();
+  private readonly _xrV3 = new Vector3();
+  private readonly _xrV4 = new Vector3();
+  private readonly _xrV5 = new Vector3();
+  private readonly _xrV6 = new Vector3();
+  private readonly _xrV7 = new Vector3();
+  private readonly _xrV8 = new Vector3();
+  private readonly _xrInfoA: XRPointInfo = {
+    point: new Vector3(),
+    forward: new Vector3(),
+    origin: new Vector3(),
+    isHands: false,
+  };
+  private readonly _xrInfoB: XRPointInfo = {
+    point: new Vector3(),
+    forward: new Vector3(),
+    origin: new Vector3(),
+    isHands: false,
+  };
+
   constructor(container: HTMLElement) {
     const canvasHost = container;
     this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false });
@@ -233,7 +307,10 @@ export class Game {
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFSoftShadowMap;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.info.autoReset = false;
+    this.basePixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    this.highPixelRatio = this.basePixelRatio;
+    this.renderer.setPixelRatio(this.basePixelRatio);
     canvasHost.appendChild(this.renderer.domElement);
     this.renderer.domElement.setAttribute('aria-label', 'Сцена подвала с Пупсом');
     this.renderer.domElement.tabIndex = 0;
@@ -254,12 +331,13 @@ export class Game {
 
     // 3D desktop hands
     this.hands = { R: new HandRig('R'), L: new HandRig('L') };
+    this.handRigs = [this.hands.R, this.hands.L];
     this.handVisualPos = { R: new Vector3(), L: new Vector3() };
     this.handVisualQuat = { R: new Quaternion(), L: new Quaternion() };
     this.handTargetPos = { R: new Vector3(), L: new Vector3() };
     this.handTargetQuat = { R: new Quaternion(), L: new Quaternion() };
     this.handCurl = { R: 0.24, L: 0.25 };
-    for (const rig of Object.values(this.hands)) {
+    for (const rig of this.handRigs) {
       rig.root.visible = false;
       this.scene.add(rig.root);
     }
@@ -298,6 +376,7 @@ export class Game {
     this.bindInput();
     this.setupXR();
     this.applyQuality();
+    if (new URLSearchParams(window.location.search).get('stats') === '1') this.setupStatsOverlay();
     window.addEventListener('resize', () => this.onResize());
   }
 
@@ -358,7 +437,11 @@ export class Game {
       this.pointerInside = true;
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.onBlur();
+      if (document.hidden) {
+        this.onBlur();
+        this.resetAdaptive();
+      }
+      this.adaptiveFresh = true;
     });
   }
 
@@ -369,17 +452,24 @@ export class Game {
     const q = params.get('quality');
     if (q === 'low') this.quality = 'low';
     else if (q === 'high') this.quality = 'high';
+    if (params.get('adaptive') === '0') this.adaptiveEnabled = false;
+  }
+
+  private applyPixelRatio(): void {
+    const dpr = this.quality === 'high' ? this.highPixelRatio : 1;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setPixelRatio(dpr);
+    this.composer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h);
+    this.composer.setSize(w, h);
   }
 
   private applyQuality(): void {
     const high = this.quality === 'high';
-    const dpr = high ? Math.min(window.devicePixelRatio || 1, 2) : 1;
-    this.renderer.setPixelRatio(dpr);
-    this.composer.setPixelRatio(dpr);
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.composer.setSize(window.innerWidth, window.innerHeight);
+    this.applyPixelRatio();
     this.renderer.shadowMap.enabled = high;
-    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.shadowMap.needsUpdate = high;
     this.bloom.enabled = high;
     this.bloom.strength = 0.16;
     this.bloom.radius = 0.5;
@@ -387,12 +477,143 @@ export class Game {
     this.cinematic.uniforms.uGrain.value = high ? 0.032 : 0.022;
     this.basement.setQuality(high);
     this.hud.setQuality(this.quality);
+    this.perf.quality = this.quality;
+    this.perf.pixelRatio = this.renderer.getPixelRatio();
+    this.perf.autoScaled = this.autoScaled;
   }
 
   private toggleQuality(): void {
     this.quality = this.quality === 'high' ? 'low' : 'high';
+    if (this.quality === 'high') {
+      this.highPixelRatio = this.basePixelRatio;
+      this.autoScaled = false;
+    }
+    this.resetAdaptive();
     this.applyQuality();
     this.hud.toast(this.quality === 'high' ? 'Графика: высокое качество' : 'Графика: низкое качество', 'info', 1800);
+  }
+
+  private resetAdaptive(): void {
+    this.adaptiveEmaMs = 0;
+    this.adaptiveSlowMs = 0;
+  }
+
+  private updateAdaptive(rawDt: number): void {
+    if (!this.adaptiveEnabled || this.quality !== 'high') return;
+    if (this.xrActive || this.renderer.xr.isPresenting || document.hidden || this.hud.isPaused || this.hud.isModalOpen) {
+      this.resetAdaptive();
+      return;
+    }
+    if (this.phase === 'loading') return;
+    if (this.adaptiveFresh) {
+      this.adaptiveFresh = false;
+      this.resetAdaptive();
+      return;
+    }
+    if (this.highPixelRatio <= 1) return;
+    const frameMs = rawDt * 1000;
+    if (!Number.isFinite(frameMs) || frameMs <= 0) return;
+    this.adaptiveEmaMs = this.adaptiveEmaMs === 0 ? frameMs : this.adaptiveEmaMs + (frameMs - this.adaptiveEmaMs) * 0.08;
+    if (this.adaptiveEmaMs > 34) {
+      this.adaptiveSlowMs += frameMs;
+      if (this.adaptiveSlowMs >= 2500) {
+        this.highPixelRatio = Math.round(Math.max(1, this.highPixelRatio - 0.25) * 100) / 100;
+        this.autoScaled = true;
+        this.resetAdaptive();
+        this.applyPixelRatio();
+        if (!this.adaptiveToastShown) {
+          this.adaptiveToastShown = true;
+          this.hud.toast('Графика адаптирована под производительность', 'info');
+        }
+      }
+    } else {
+      this.adaptiveSlowMs = 0;
+    }
+  }
+
+  private setupStatsOverlay(): void {
+    if (this.statsEl) return;
+    const style = document.createElement('style');
+    style.id = 'perf-stats-style';
+    style.textContent = `
+      #perf-stats {
+        position: fixed;
+        top: 10px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 30;
+        pointer-events: none;
+        user-select: none;
+        box-sizing: border-box;
+        max-width: calc(100vw - 16px);
+        padding: 6px 9px;
+        border: 1px solid rgba(238, 203, 146, 0.28);
+        border-radius: 5px;
+        background: rgba(8, 10, 8, 0.74);
+        color: #f0d8ad;
+        font: 500 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        letter-spacing: 0.02em;
+        white-space: pre;
+        overflow: hidden;
+        text-shadow: 0 1px 1px rgba(0, 0, 0, 0.65);
+        backdrop-filter: blur(4px);
+      }
+      @media (max-width: 900px) {
+        #perf-stats {
+          top: auto;
+          left: 8px;
+          bottom: 88px;
+          transform: none;
+          font-size: 10px;
+          line-height: 1.4;
+        }
+      }
+    `;
+    document.head.appendChild(style);
+    this.statsStyle = style;
+    const el = document.createElement('div');
+    el.id = 'perf-stats';
+    el.dataset.testid = 'perf-stats';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-label', 'Статистика производительности');
+    el.textContent = this.formatPerf();
+    document.body.appendChild(el);
+    this.statsEl = el;
+  }
+
+  private formatPerf(): string {
+    const p = this.perf;
+    return `FPS ${p.fps.toFixed(1)} · ${p.frameMs.toFixed(1)} ms\ncalls ${p.calls} · triangles ${p.triangles}\npixelRatio ${p.pixelRatio.toFixed(2)} · quality ${p.quality}\nautoScaled ${p.autoScaled ? 'yes' : 'no'}`;
+  }
+
+  private samplePerf(rawDt: number): void {
+    this.perf.calls = this.renderer.info.render.calls;
+    this.perf.triangles = this.renderer.info.render.triangles;
+    this.perf.pixelRatio = this.renderer.getPixelRatio();
+    this.perf.autoScaled = this.autoScaled;
+    this.perf.quality = this.quality;
+    if (rawDt > 0 && Number.isFinite(rawDt)) {
+      this.perfFrames += 1;
+      this.perfElapsed += rawDt;
+      if (this.perfElapsed >= 0.5) {
+        const avgMs = (this.perfElapsed / this.perfFrames) * 1000;
+        this.perf.frameMs = avgMs;
+        this.perf.fps = 1000 / Math.max(0.1, avgMs);
+        this.perfFrames = 0;
+        this.perfElapsed = 0;
+      }
+    }
+    if (this.statsEl) {
+      this.statsAccum += rawDt > 0 ? rawDt : 0;
+      if (this.statsAccum >= 0.5) {
+        this.statsAccum = 0;
+        this.statsEl.textContent = this.formatPerf();
+      }
+    }
+  }
+
+  private getPerf(): PerfState {
+    return { ...this.perf };
   }
 
   private toggleSound(): void {
@@ -597,13 +818,13 @@ export class Game {
   private processProgressEvents(): void {
     const events = this.progress.drainEvents();
     for (const event of events) this.handleEvent(event);
-    const snap = this.progress.snapshot();
-    if (snap.trust !== this.lastTrust) {
-      const diff = snap.trust - this.lastTrust;
+    const trust = Math.round(this.progress.trust);
+    if (trust !== this.lastTrust) {
+      const diff = trust - this.lastTrust;
       if (!events.some((e) => e.type === 'note')) {
         this.hud.bumpTrust(diff >= 0 ? 'good' : 'bad');
       }
-      this.lastTrust = snap.trust;
+      this.lastTrust = trust;
     }
   }
 
@@ -1003,20 +1224,17 @@ export class Game {
     return this.camera.getWorldPosition(out);
   }
 
-  private cameraBasis(): { camPos: Vector3; camDir: Vector3; camRight: Vector3; camUp: Vector3; camQ: Quaternion } {
-    this.camera.getWorldPosition(this._v1);
-    this.camera.getWorldQuaternion(this._q1); // do not keep: consumed immediately by caller copy
-    const camPos = this._v4.copy(this._v1);
-    const camQ = this._q2.copy(this._q1);
-    const camDir = new Vector3(0, 0, -1).applyQuaternion(camQ);
-    const camRight = new Vector3(1, 0, 0).applyQuaternion(camQ);
-    const camUp = new Vector3(0, 1, 0).applyQuaternion(camQ);
-    return { camPos, camDir, camRight, camUp, camQ };
+  private updateCameraBasis(): void {
+    this.camera.getWorldPosition(this._camPos);
+    this.camera.getWorldQuaternion(this._camQ);
+    this._camDir.set(0, 0, -1).applyQuaternion(this._camQ);
+    this._camRight.set(1, 0, 0).applyQuaternion(this._camQ);
+    this._camUp.set(0, 1, 0).applyQuaternion(this._camQ);
   }
 
   private updateDesktop(dt: number): void {
     const active = this.phase === 'playing' && !this.hud.isModalOpen && !this.hud.isPaused && !this.xrActive;
-    const rigs = Object.values(this.hands);
+    const rigs = this.handRigs;
     if (!active) {
       for (const rig of rigs) rig.root.visible = false;
       this.hud.setPointerVisible(false);
@@ -1028,8 +1246,11 @@ export class Game {
     }
 
     this.updatePlayer(dt);
-    const camBasis = this.cameraBasis();
-    const { camPos, camDir, camRight, camUp } = camBasis;
+    this.updateCameraBasis();
+    const camPos = this._camPos;
+    const camDir = this._camDir;
+    const camRight = this._camRight;
+    const camUp = this._camUp;
     const ray = this.raycaster.ray;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
 
@@ -1048,7 +1269,7 @@ export class Game {
       this.hasHover = false;
       this.hud.setPointer(this.pointerClient.x, this.pointerClient.y, true, this.progress.trust < 25);
       this.hud.setHoverLabel(this.grabLabel(), this.pointerClient.x, this.pointerClient.y);
-      this.updateDesktopHandsWhileGrabbing(dt, camBasis, this.grab.lastTarget);
+      this.updateDesktopHandsWhileGrabbing(dt, this.grab.lastTarget);
       this.updatePromptWhileGrabbing();
       return;
     }
@@ -1067,7 +1288,7 @@ export class Game {
     this.hoverPickDistance = hoverPick?.distance ?? 0;
     this.hoverNote = hoverNote;
     let gestureAnchor: PupsAnchor | null = null;
-    let gesturePoint = new Vector3();
+    const gesturePoint = this._gesturePoint;
     if (hoverPick) {
       const p = hoverPick.point;
       gestureAnchor = hoverPick.anchor;
@@ -1136,7 +1357,7 @@ export class Game {
 
     // Desktop hands
     for (const rig of rigs) rig.root.visible = true;
-    this.updateDesktopHands(dt, camBasis, hoverPick, hoverNote, gesturePoint);
+    this.updateDesktopHands(dt, hoverPick, hoverNote, gesturePoint);
     void grabPick;
   }
 
@@ -1182,7 +1403,7 @@ export class Game {
       }
       return;
     }
-    if (this.progress.snapshot().inCradle) {
+    if (this.progress.inCradle) {
       this.hud.setPrompt('Води рукой по голове или животику Пупса, чтобы убаюкать', 'idle');
       return;
     }
@@ -1229,7 +1450,7 @@ export class Game {
       const root = this.pups.root.position;
       if (overCradle(root.x, root.z, 0.05)) {
         this.hud.setPrompt('Отпусти [ЛКМ] — уложить Пупса в колыбель', 'active');
-      } else if (this.progress.snapshot().inCradle) {
+      } else if (this.progress.inCradle) {
         this.hud.setPrompt('Плавно покачивай Пупса из стороны в сторону', 'active');
       } else {
         this.hud.setPrompt('Покачивай Пупса из стороны в сторону · неси к колыбели у дальней стены', 'active');
@@ -1255,29 +1476,29 @@ export class Game {
 
   private updateDesktopHands(
     dt: number,
-    cam: { camPos: Vector3; camDir: Vector3; camRight: Vector3; camUp: Vector3; camQ: Quaternion },
     hoverPick: { anchor: PupsAnchor; point: Vector3 } | null,
     hoverNote: NoteMarker | null,
     gesturePoint: Vector3,
   ): void {
-    const { camPos, camDir, camRight, camUp, camQ } = cam;
+    const camPos = this._camPos;
+    const camDir = this._camDir;
+    const camRight = this._camRight;
+    const camUp = this._camUp;
     const active = this.hands[this.activeHand];
     const support = this.hands[this.activeHand === 'R' ? 'L' : 'R'];
     const supportSide: 'L' | 'R' = this.activeHand === 'R' ? 'L' : 'R';
 
     // Active hand: fingertips lead the pointer.
     const wrist = this.handTargetPos[this.activeHand];
-    let forward = camDir.clone();
+    const forward = this._handForward.copy(camDir);
+    const upHint = this._handUp.copy(camUp);
     let curl = 0.24;
     let spread = 1;
-    let upHint = camUp.clone();
     if (hoverPick) {
-      forward = camDir.clone();
       wrist.copy(hoverPick.point).addScaledVector(forward, -0.128).addScaledVector(camRight, 0.04).addScaledVector(camUp, -0.016);
       curl = hoverPick.anchor.kind === 'limb' ? 0.32 : 0.26;
       spread = 1.05;
     } else if (hoverNote) {
-      forward = camDir.clone();
       wrist.copy(hoverNote.mesh.position).addScaledVector(forward, -0.12).addScaledVector(camRight, 0.035).addScaledVector(camUp, -0.025);
       curl = 0.34;
       spread = 1.0;
@@ -1297,8 +1518,9 @@ export class Game {
       spread = 1.0;
     }
     clampWrist(wrist, camPos, 0.25, 2.25);
-    const fwd = forward.lengthSq() > 1e-6 ? forward.normalize() : new Vector3(0, 0, -1);
-    orientHand(active, fwd, upHint, this.handTargetQuat[this.activeHand]);
+    if (forward.lengthSq() <= 1e-6) forward.set(0, 0, -1);
+    else forward.normalize();
+    orientHand(active, forward, upHint, this.handTargetQuat[this.activeHand]);
     this.applyHandRig(active, this.activeHand, dt, wrist, this.handTargetQuat[this.activeHand], curl, spread, 24, !this.handVisualPos[this.activeHand].lengthSq());
 
     // Support hand: cradles the head while carrying, otherwise rests at the side.
@@ -1309,8 +1531,8 @@ export class Game {
       // Support hand cups the back/side of the head from below and slightly in
       // front of the head silhouette, so the palm and spread fingers read clearly.
       const supportWrist = this.handTargetPos[supportSide];
-      const fingerDir = camRight
-        .clone()
+      const fingerDir = this._handDir
+        .copy(camRight)
         .multiplyScalar(-sideSign * 0.86)
         .addScaledVector(camUp, 0.05)
         .addScaledVector(camDir, -0.26)
@@ -1320,8 +1542,8 @@ export class Game {
         .addScaledVector(fingerDir, -0.165)
         .addScaledVector(camUp, -0.075)
         .addScaledVector(camDir, -0.005);
-      const backOfHand = camUp
-        .clone()
+      const backOfHand = this._handBack
+        .copy(camUp)
         .multiplyScalar(0.55)
         .addScaledVector(camRight, sideSign * 0.3)
         .addScaledVector(camDir, -0.75);
@@ -1336,29 +1558,28 @@ export class Game {
         .addScaledVector(camDir, 0.6)
         .addScaledVector(camRight, sideSign * 0.25)
         .addScaledVector(camUp, -0.215 + bob);
-      const restForward = camDir
-        .clone()
+      const restForward = this._handDir
+        .copy(camDir)
         .addScaledVector(camRight, -sideSign * 0.14)
         .addScaledVector(camUp, 0.07)
         .normalize();
-      orientHand(support, restForward, camUp.clone().addScaledVector(camRight, -sideSign * 0.18), this.handTargetQuat[supportSide]);
+      const restUp = this._handBack.copy(camUp).addScaledVector(camRight, -sideSign * 0.18);
+      orientHand(support, restForward, restUp, this.handTargetQuat[supportSide]);
       this.applyHandRig(support, supportSide, dt, restWrist, this.handTargetQuat[supportSide], 0.3, 1.0, 12);
     }
-    void camQ;
   }
 
-  private updateDesktopHandsWhileGrabbing(
-    dt: number,
-    cam: { camPos: Vector3; camDir: Vector3; camRight: Vector3; camUp: Vector3; camQ: Quaternion },
-    target: Vector3,
-  ): void {
-    const { camPos, camDir, camRight, camUp } = cam;
+  private updateDesktopHandsWhileGrabbing(dt: number, target: Vector3): void {
+    const camPos = this._camPos;
+    const camDir = this._camDir;
+    const camRight = this._camRight;
+    const camUp = this._camUp;
     const g = this.grab!;
     const active = this.hands[this.activeHand];
     const support = this.hands[this.activeHand === 'R' ? 'L' : 'R'];
     const supportSide: 'L' | 'R' = this.activeHand === 'R' ? 'L' : 'R';
     const wrist = this.handTargetPos[this.activeHand];
-    const forward = camDir.clone();
+    const forward = this._handForward.copy(camDir);
     // pull the wrist back along the view ray so curled fingers wrap around the grabbed point
     wrist.copy(target).addScaledVector(forward, -0.095).addScaledVector(camRight, 0.03).addScaledVector(camUp, -0.025);
     if (g.mode === 'body') {
@@ -1375,7 +1596,8 @@ export class Game {
       }
     }
     const curl = g.mode === 'head' ? 0.6 : 0.86;
-    orientHand(active, forward, camUp.clone().addScaledVector(camRight, 0.12), this.handTargetQuat[this.activeHand]);
+    const activeUp = this._handUp.copy(camUp).addScaledVector(camRight, 0.12);
+    orientHand(active, forward, activeUp, this.handTargetQuat[this.activeHand]);
     this.applyHandRig(active, this.activeHand, dt, wrist, this.handTargetQuat[this.activeHand], curl, 0.75, 26, !this.handVisualPos[this.activeHand].lengthSq());
 
     // support hand
@@ -1384,8 +1606,8 @@ export class Game {
       const head = headAnchor ? headAnchor.currentWorld : this.pups.root.position;
       const sideSign = supportSide === 'R' ? 1 : -1;
       const supportWrist = this.handTargetPos[supportSide];
-      const fingerDir = camRight
-        .clone()
+      const fingerDir = this._handDir
+        .copy(camRight)
         .multiplyScalar(-sideSign * 0.86)
         .addScaledVector(camUp, 0.05)
         .addScaledVector(camDir, -0.26)
@@ -1397,8 +1619,8 @@ export class Game {
         .addScaledVector(fingerDir, -0.165)
         .addScaledVector(camUp, -0.075)
         .addScaledVector(camDir, -0.005);
-      const backOfHand = camUp
-        .clone()
+      const backOfHand = this._handBack
+        .copy(camUp)
         .multiplyScalar(0.55)
         .addScaledVector(camRight, sideSign * 0.3)
         .addScaledVector(camDir, -0.75);
@@ -1413,7 +1635,9 @@ export class Game {
         .addScaledVector(camRight, sideSign * 0.2)
         .addScaledVector(camUp, 0.08)
         .addScaledVector(camDir, -0.12);
-      orientHand(support, camDir.clone().addScaledVector(camRight, -sideSign * 0.25).addScaledVector(camUp, 0.2), camUp.clone(), this.handTargetQuat[supportSide]);
+      const restForward = this._handDir.copy(camDir).addScaledVector(camRight, -sideSign * 0.25).addScaledVector(camUp, 0.2);
+      const restUp = this._handUp.copy(camUp);
+      orientHand(support, restForward, restUp, this.handTargetQuat[supportSide]);
       this.applyHandRig(support, supportSide, dt, restWrist, this.handTargetQuat[supportSide], 0.35, 1.0, 14);
     }
     clampWrist(wrist, camPos, 0.22, 2.3);
@@ -1427,14 +1651,18 @@ export class Game {
     this.visualTime += dt;
 
     if (this.phase === 'loading') {
+      this.renderer.info.reset();
       this.renderer.render(this.scene, this.camera);
+      this.samplePerf(rawDt);
       return;
     }
+
+    this.updateAdaptive(rawDt);
 
     if (this.phase === 'title' && !this.xrActive) {
       this.updateTitleCamera(this.visualTime);
       this.basement.setLampLevel(0.95);
-      for (const rig of Object.values(this.hands)) rig.root.visible = false;
+      for (const rig of this.handRigs) rig.root.visible = false;
       this.pups.update(dt);
       this.basement.update(dt, this.visualTime);
     } else if (this.xrActive) {
@@ -1446,12 +1674,12 @@ export class Game {
         if (!modal) {
           this.updateDesktop(dt);
         } else {
-          for (const rig of Object.values(this.hands)) rig.root.visible = false;
+          for (const rig of this.handRigs) rig.root.visible = false;
           this.hud.setPointerVisible(false);
           this.hud.setHoverLabel(null);
         }
       } else {
-        for (const rig of Object.values(this.hands)) rig.root.visible = false;
+        for (const rig of this.handRigs) rig.root.visible = false;
         this.hud.setPointerVisible(false);
         this.hud.setHoverLabel(null);
       }
@@ -1461,11 +1689,13 @@ export class Game {
     this.updateHud();
     this.updateCinematic();
 
+    this.renderer.info.reset();
     if (this.renderer.xr.isPresenting) {
       this.renderer.render(this.scene, this.camera);
     } else {
       this.composer.render();
     }
+    this.samplePerf(rawDt);
   }
 
   private updateWorld(dt: number, frozen = false): void {
@@ -1507,7 +1737,7 @@ export class Game {
       this.basement.update(dt, this.visualTime);
       this.updateShake(dt);
       // audio lamp hum follows flicker loosely
-      audio.setLampLevel(MathUtils.clamp(this.basement.getDebugState().lampLevel, 0, 1));
+      audio.setLampLevel(MathUtils.clamp(this.basement.lampValue, 0, 1));
     } else {
       // paused/modal: keep the world rendered but do not advance it
       if (this.phase === 'title') {
@@ -1678,7 +1908,7 @@ export class Game {
     this.camera.quaternion.identity();
     document.body.classList.add('xr-active');
     this.hud.setXRActive(true);
-    for (const rig of Object.values(this.hands)) rig.root.visible = false;
+    for (const rig of this.handRigs) rig.root.visible = false;
     if (this.xr) {
       this.xr.connected = [false, false];
       this.xr.selecting = null;
@@ -1732,17 +1962,17 @@ export class Game {
     const pinkyBase = joints['pinky-finger-metacarpal'] ?? joints['pinky-finger-phalanx-proximal'];
     if (!indexBase || !pinkyBase) return false;
     space.updateWorldMatrix(true, true);
-    const pWrist = wrist.getWorldPosition(new Vector3());
-    const pIndex = indexBase.getWorldPosition(new Vector3());
-    const pPinky = pinkyBase.getWorldPosition(new Vector3());
-    const zDir = pIndex.clone().add(pPinky).multiplyScalar(0.5).sub(pWrist);
+    const pWrist = wrist.getWorldPosition(this._xrV1);
+    const pIndex = indexBase.getWorldPosition(this._xrV2);
+    const pPinky = pinkyBase.getWorldPosition(this._xrV3);
+    const zDir = this._xrV4.copy(pIndex).add(pPinky).multiplyScalar(0.5).sub(pWrist);
     if (zDir.lengthSq() < 1e-8) return false;
     zDir.normalize();
-    const xDir = pIndex.clone().sub(pPinky);
+    const xDir = this._xrV5.copy(pIndex).sub(pPinky);
     xDir.addScaledVector(zDir, -xDir.dot(zDir));
     if (xDir.lengthSq() < 1e-8) return false;
     xDir.normalize();
-    const yDir = new Vector3().crossVectors(zDir, xDir).normalize();
+    const yDir = this._xrV6.crossVectors(zDir, xDir).normalize();
     this._m4MakeBasis(xDir, yDir, zDir, this._q1);
     rig.root.position.copy(pWrist);
     rig.root.quaternion.copy(this._q1);
@@ -1751,7 +1981,7 @@ export class Game {
     const indexTip = joints['index-finger-tip'];
     let curl = 0.35;
     if (thumbTip && indexTip) {
-      const d = thumbTip.getWorldPosition(new Vector3()).distanceTo(indexTip.getWorldPosition(new Vector3()));
+      const d = thumbTip.getWorldPosition(this._xrV7).distanceTo(indexTip.getWorldPosition(this._xrV8));
       curl = MathUtils.clamp(1 - (d - 0.018) / 0.055, 0.08, 0.95);
     }
     if (xr.selecting === index) curl = Math.max(curl, 0.8);
@@ -1782,22 +2012,30 @@ export class Game {
     }
   }
 
-  private getXRPoint(index: number): { point: Vector3; forward: Vector3; origin: Vector3; isHands: boolean } {
+  private getXRPoint(index: number, out: XRPointInfo = this._xrInfoA): XRPointInfo {
     const xr = this.xr!;
     const space = xr.handSpaces[index] as Object3D & { joints?: Record<string, Object3D> };
     const joints = space.joints;
     if (joints && joints.wrist && joints['index-finger-tip']) {
-      const point = joints['index-finger-tip'].getWorldPosition(new Vector3());
-      const tip2 = joints['index-finger-phalanx-proximal']?.getWorldPosition(new Vector3()) ?? point.clone();
-      const forward = point.clone().sub(tip2).normalize();
-      return { point, forward, origin: point.clone(), isHands: true };
+      joints['index-finger-tip'].getWorldPosition(out.point);
+      const proximal = joints['index-finger-phalanx-proximal'];
+      if (proximal) {
+        proximal.getWorldPosition(this._xrV1);
+        out.forward.copy(out.point).sub(this._xrV1).normalize();
+      } else {
+        out.forward.set(0, 0, 0);
+      }
+      out.origin.copy(out.point);
+      out.isHands = true;
+      return out;
     }
     const controller = xr.controllers[index];
-    const origin = controller.getWorldPosition(new Vector3());
+    controller.getWorldPosition(out.origin);
     controller.getWorldQuaternion(this._q1);
-    const forward = new Vector3(0, 0, -1).applyQuaternion(this._q1).normalize();
-    const point = origin.clone().addScaledVector(forward, 0.12);
-    return { point, forward, origin, isHands: false };
+    out.forward.set(0, 0, -1).applyQuaternion(this._q1).normalize();
+    out.point.copy(out.origin).addScaledVector(out.forward, 0.12);
+    out.isHands = false;
+    return out;
   }
 
   private updateXR(dt: number): void {
@@ -1819,10 +2057,10 @@ export class Game {
         const my = Math.abs(ay) > dz ? ay : 0;
         if (mx === 0 && my === 0) continue;
         this.camera.getWorldQuaternion(this._q1);
-        const forward = new Vector3(0, 0, -1).applyQuaternion(this._q1);
+        const forward = this._xrV1.set(0, 0, -1).applyQuaternion(this._q1);
         forward.y = 0;
         forward.normalize();
-        const right = new Vector3(1, 0, 0).applyQuaternion(this._q1);
+        const right = this._xrV2.set(1, 0, 0).applyQuaternion(this._q1);
         right.y = 0;
         right.normalize();
         const dir = forward.multiplyScalar(-my).addScaledVector(right, mx);
@@ -1862,7 +2100,7 @@ export class Game {
     if (xr.selecting === null && !this.pups.isCarried && !this.progress.asleep) {
       let best: { anchor: PupsAnchor | null; point: Vector3; dist: number; finger: boolean } | null = null;
       for (let i = 0; i < 2; i += 1) {
-        const info = this.getXRPoint(i);
+        const info = this.getXRPoint(i, i === 0 ? this._xrInfoA : this._xrInfoB);
         if (!info.isHands) continue;
         const nearAnchor = this.pups.pickNear(info.point, 0.085, false);
         const dist = nearAnchor ? nearAnchor.distance : 1;
@@ -1892,7 +2130,7 @@ export class Game {
           target = info.point;
         } else {
           // controller ray: keep grabbing at the original pick distance on a camera-facing plane
-          target = info.origin.clone().addScaledVector(info.forward, this.grab.planeDistance);
+          target = this._xrV4.copy(info.origin).addScaledVector(info.forward, this.grab.planeDistance);
         }
         const inst = target.distanceTo(this.grab.lastTarget) / step;
         xr.handSpeed = approach(xr.handSpeed, Math.min(inst, 4), 16, step);
@@ -1937,7 +2175,7 @@ export class Game {
     void this.unlockAudio();
     xr.selecting = index;
     xr.connected[index] = true;
-    const info = this.getXRPoint(index);
+    const info = this.getXRPoint(index, this._xrInfoA);
     // note under the finger / ray
     if (info.isHands) {
       for (const note of this.basement.notes) {
@@ -2029,7 +2267,9 @@ export class Game {
         hud: this.hud.getStateForTests(),
         endingShown: this.endingShown,
         xrActive: this.xrActive,
+        perf: this.getPerf(),
       }),
+      getPerf: () => this.getPerf(),
       projectAnchor: (id: string) => {
         const a = this.pups.getAnchor(id);
         if (!a) return null;
