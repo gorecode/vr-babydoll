@@ -62,13 +62,40 @@
       <!-- ───── HUD ───── -->
       <section id="hud" class="hidden" aria-label="Игровой интерфейс">
         <div class="hud-top">
-          <div class="objective-card" id="objective-card">
-            <div class="objective-head">
-              <span class="objective-step" id="objective-step">ЦЕЛЬ I</span>
-              <span class="objective-dots" id="objective-dots" aria-hidden="true"></span>
+          <div class="hud-left">
+            <div class="objective-card" id="objective-card">
+              <div class="objective-head">
+                <span class="objective-step" id="objective-step">ЦЕЛЬ I</span>
+                <span class="objective-dots" id="objective-dots" aria-hidden="true"></span>
+              </div>
+              <div class="objective-title" id="objective-title">Коснись Пупса</div>
+              <div class="objective-hint" id="objective-hint"></div>
             </div>
-            <div class="objective-title" id="objective-title">Коснись Пупса</div>
-            <div class="objective-hint" id="objective-hint"></div>
+
+            <aside id="onboarding-hint" class="onboarding-hint" aria-label="С чего начать">
+              <div class="onboarding-head">
+                <span class="onboarding-kicker">С чего начать</span>
+                <button
+                  id="btn-onboarding-dismiss"
+                  class="onboarding-dismiss"
+                  type="button"
+                  aria-label="Скрыть подсказку «С чего начать»"
+                >
+                  Понятно
+                </button>
+              </div>
+              <ol class="onboarding-steps">
+                <li><span class="onboarding-num" aria-hidden="true">1</span><span>Наведи руку на Пупса</span></li>
+                <li>
+                  <span class="onboarding-num" aria-hidden="true">2</span>
+                  <span>Веди по животу <em>без нажатия</em>, чтобы пощекотать</span>
+                </li>
+                <li>
+                  <span class="onboarding-num" aria-hidden="true">3</span>
+                  <span><kbd>ЛКМ</kbd> — взять на руки, <kbd>ПКМ</kbd> — осмотреться</span>
+                </li>
+              </ol>
+            </aside>
           </div>
 
           <div class="status-cluster">
@@ -91,7 +118,15 @@
                 <span class="meter-label">Засыпает</span>
                 <span class="meter-value" id="sleep-value">0%</span>
               </div>
-              <div class="meter-track">
+              <div
+                class="meter-track"
+                id="sleep-bar-wrap"
+                role="progressbar"
+                aria-label="Пупс засыпает"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="0"
+              >
                 <div class="meter-fill sleep-fill" id="sleep-fill"></div>
               </div>
             </div>
@@ -110,7 +145,7 @@
           </div>
         </div>
 
-        <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+        <div class="toast-stack" id="toast-stack" role="status" aria-live="polite" aria-atomic="false"></div>
 
         <div class="hud-bottom">
           <div class="controls-ribbon" id="controls-ribbon">
@@ -131,7 +166,7 @@
       </section>
 
       <!-- ───── Reading note ───── -->
-      <div id="note-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="note-title">
+      <div id="note-modal" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="note-title">
         <div class="note-paper">
           <div class="note-tape" aria-hidden="true"></div>
           <div class="note-kicker" id="note-kicker">Записка I из III</div>
@@ -144,7 +179,7 @@
       </div>
 
       <!-- ───── Help ───── -->
-      <div id="help-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
+      <div id="help-modal" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="help-title">
         <div class="sheet">
           <button id="btn-help-close" class="sheet-close" type="button" aria-label="Закрыть">×</button>
           <div class="sheet-kicker">Памятка</div>
@@ -154,24 +189,31 @@
               <h3>Десктоп</h3>
               <ul class="key-list">
                 <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> — ходить по подвалу</li>
-                <li><kbd>ПКМ</kbd> + движение мыши — осмотреться</li>
+                <li><kbd>ПКМ</kbd> + движение мыши или <kbd>стрелки</kbd> — осмотреться</li>
                 <li><kbd>ЛКМ</kbd> на Пупсе — взять на руки; веди мышью, чтобы поднять и качать</li>
                 <li><kbd>ЛКМ</kbd> на ручке, ножке или голове — потянуть, согнуть, наклонить</li>
                 <li>Движение рукой по животу, щекам или пяточкам <em>без нажатия</em> — щекотка</li>
-                <li><kbd>E</kbd> — прочитать записку рядом</li>
+                <li><kbd>Q</kbd> или <kbd>Tab</kbd> — сменить активную руку (правая / левая)</li>
+                <li><kbd>E</kbd> — прочитать записку рядом или навести на неё курсор</li>
                 <li><kbd>R</kbd> — вернуть ручки, ножки и голову в исходную позу</li>
-                <li><kbd>G</kbd> — качество графики, <kbd>M</kbd> — звук, <kbd>Esc</kbd> — меню</li>
+                <li><kbd>H</kbd> или <kbd>F1</kbd> — эта памятка, <kbd>Esc</kbd> — пауза и меню</li>
+                <li><kbd>G</kbd> — качество графики (высокое / низкое), <kbd>M</kbd> — звук</li>
               </ul>
             </div>
             <div>
               <h3>VR (WebXR)</h3>
               <ul class="key-list">
-                <li>Нажмите «Играть в гарнитуре» и разрешите сессию.</li>
-                <li>Наведите кисть или контроллер на Пупса и сожмите <kbd>Trigger</kbd> / щипок.</li>
-                <li>Двигайте рукой: торс поднимает и качает Пупса, конечности сгибаются по IK.</li>
-                <li>Поглаживание пальцами по животу и голове щекочет и убаюкивает.</li>
+                <li>
+                  Нужна WebXR-гарнитура: кнопка «Играть в гарнитуре» появляется, только если браузер сообщает о
+                  поддержке <code>immersive-vr</code>.
+                </li>
+                <li>
+                  Наведите контроллер или кисть (hand-tracking) на Пупса и сожмите <kbd>Trigger</kbd> / щипок.
+                </li>
+                <li>Двигайте рукой: торс поднимает и качает Пупса, конечности сгибаются по IK, голова наклоняется.</li>
+                <li>Поглаживание пальцами по животу, щёчкам и голове щекочет и убаюкивает.</li>
                 <li>Отпустите <kbd>Trigger</kbd> над колыбелью, чтобы уложить Пупса.</li>
-                <li>Стик сенсора — плавное перемещение по комнате.</li>
+                <li>Стик контроллера — плавное перемещение по комнате.</li>
               </ul>
               <h3>Маленькая история</h3>
               <p class="help-story">
@@ -182,14 +224,14 @@
             </div>
           </div>
           <p class="content-note">
-            Пупс — винилово-силиконовая кукла-младенец в боди. Всё взаимодействие несексуальное и безопасное:
-            никакой наготы, травм или жестокости.
+            Пупс — винилово-силиконовая кукла-младенец (reborn doll) в боди. Всё взаимодействие несексуальное и
+            безопасное: забота, игра и физика тряпичной куклы — никакой наготы, травм или жестокости.
           </p>
         </div>
       </div>
 
       <!-- ───── Pause menu ───── -->
-      <div id="pause-menu" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+      <div id="pause-menu" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="pause-title">
         <div class="sheet sheet-narrow">
           <div class="sheet-kicker">Пауза</div>
           <h2 id="pause-title">Подвал ждёт</h2>
@@ -207,7 +249,7 @@
       </div>
 
       <!-- ───── Ending ───── -->
-      <div id="ending-screen" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ending-title">
+      <div id="ending-screen" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="ending-title">
         <div class="ending-card">
           <div class="ending-kicker" id="ending-kicker">Финал</div>
           <h2 id="ending-title">Пупс уснул</h2>
