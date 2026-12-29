@@ -16,6 +16,7 @@ const ALL_SFX: SfxName[] = [
   'thud',
   'success',
   'whisper',
+  'footstep',
 ];
 
 class FakeAudioParam {
@@ -439,6 +440,44 @@ describe('AudioEngine with a fake AudioContext', () => {
         .some((node) => node instanceof FakeStereoPannerNode),
     ).toBe(false);
 
+    engine.dispose();
+  });
+
+  it('plays footstep as a short soft SFX with pan and stable repeated calls', async () => {
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    const engine = new AudioEngine();
+    await engine.unlock();
+    const ctx = FakeAudioContext.instances[0];
+
+    const before = ctx.created.length;
+    const destinationsBefore = ctx.destination.disconnectCount;
+    expect(() => {
+      engine.playSfx('footstep', { volume: 0.24, pitch: 0.94, pan: -0.08 });
+      engine.playSfx('footstep', { volume: 0.24, pitch: 0.92, pan: 0.08 });
+    }).not.toThrow();
+    const created = ctx.created.slice(before);
+    expect(created.length).toBeGreaterThan(before);
+    // Low thump oscillator uses sub-200 Hz frequencies and the voice is panned.
+    const osc = created.find((n): n is FakeOscillatorNode => n instanceof FakeOscillatorNode);
+    expect(osc).toBeDefined();
+    expect(osc!.frequency.value).toBeLessThan(200);
+    const panners = created.filter((n): n is FakeStereoPannerNode => n instanceof FakeStereoPannerNode);
+    expect(panners.map((p) => p.pan.value)).toEqual([-0.08, 0.08].map((v) => expect.closeTo(v, 5)));
+    // Every scheduled source stops; nothing remains started forever.
+    const sources = created.filter(
+      (n): n is FakeOscillatorNode | FakeBufferSourceNode =>
+        n instanceof FakeOscillatorNode || n instanceof FakeBufferSourceNode,
+    );
+    expect(sources.length).toBeGreaterThan(0);
+    expect(sources.every((src) => src.stopped)).toBe(true);
+    expect(ctx.destination.disconnectCount).toBe(destinationsBefore);
+
+    // Repeating the same footstep creates fresh voices but never throws.
+    const beforeRepeat = ctx.created.length;
+    for (let i = 0; i < 12; i += 1) {
+      engine.playSfx('footstep', { volume: 0.24, pitch: 0.92 + (i % 3) * 0.01, pan: i % 2 ? 0.08 : -0.08 });
+    }
+    expect(ctx.created.length).toBeGreaterThan(beforeRepeat);
     engine.dispose();
   });
 
