@@ -172,6 +172,7 @@ export class Game {
   private canVR = false;
   private vrChecked = false;
   private xrStartFromTitle = false;
+  private photoMode = false;
 
   // player / desktop camera
   private playerPos = new Vector3(SPAWN.x, 0, SPAWN.z);
@@ -388,6 +389,7 @@ export class Game {
       onNoteClose: () => this.closeNote(),
       onEndingStay: () => this.stayAfterEnding(),
       onHandModeToggle: () => this.toggleHandMode(),
+      onPhotoToggle: () => this.togglePhotoMode(),
     });
     this.hud.setHandMode(this.handMode);
 
@@ -679,6 +681,7 @@ export class Game {
   }
 
   private resetRun(): void {
+    this.setPhotoMode(false);
     this.progress.reset();
     this.lastTrust = this.progress.trust;
     this.pups.resetAll();
@@ -744,6 +747,7 @@ export class Game {
   private openPause(): void {
     if (this.phase !== 'playing') return;
     if (this.hud.isEndingOpen || this.hud.isNoteOpen || this.hud.isHelpOpen) return;
+    this.setPhotoMode(false);
     // Opening the menu mid-carry lowers the doll gently instead of dropping it.
     if (this.grab) this.cancelGrabSafely();
     this.keys.clear();
@@ -760,6 +764,7 @@ export class Game {
   private stayAfterEnding(): void {
     this.hud.hideEnding();
     if (this.phase !== 'playing') return;
+    this.setPhotoMode(false);
     this.hud.enterGame(this.canVR, false);
     this.keys.clear();
     this.resetTouchInput();
@@ -933,8 +938,38 @@ export class Game {
     this.keys.clear();
     this.looking = false;
     this.resetTouchInput();
+    this.setPhotoMode(false);
     // Losing focus mid-carry must not count as a drop: lower Pups gently instead.
     if (this.grab) this.cancelGrabSafely();
+  }
+
+  private togglePhotoMode(): void {
+    if (this.photoMode) {
+      this.setPhotoMode(false);
+      return;
+    }
+    if (this.phase !== 'playing' || this.hud.isModalOpen || this.xrActive) return;
+    if (this.grab || this.pups.isCarried || this.pups.isGrabbing) {
+      this.hud.toast('Сначала отпусти Пупса', 'info', 1600);
+      return;
+    }
+    this.setPhotoMode(true);
+  }
+
+  private setPhotoMode(active: boolean): void {
+    if (this.photoMode === active) return;
+    this.photoMode = active;
+    if (active) {
+      this.hoverAnchor = null;
+      this.hoverNote = null;
+      this.hasHover = false;
+      this.hasPrevGesturePoint = false;
+      this.resetTouchInput();
+      for (const rig of this.handRigs) rig.root.visible = false;
+      this.hud.setPointerVisible(false);
+      this.hud.setHoverLabel(null);
+    }
+    this.hud.setPhotoMode(active);
   }
 
   private updatePointerFromClient(clientX: number, clientY: number): void {
@@ -985,6 +1020,7 @@ export class Game {
       return;
     }
     if (e.button !== 0) return;
+    if (this.photoMode) return;
     // refresh pointer position from the event (pointermove may not have fired on touch input)
     this.onPointerMove(e);
     if (this.grab) return;
@@ -1033,6 +1069,20 @@ export class Game {
     this.hoverFromMouse = false;
     this.updatePointerFromClient(e.clientX, e.clientY);
     void this.unlockAudio();
+    if (this.photoMode) {
+      try {
+        this.renderer.domElement.setPointerCapture(e.pointerId);
+      } catch {
+        // pointer capture is optional
+      }
+      this.touchPointerId = e.pointerId;
+      this.touchKind = 'look';
+      this.touchHoverActive = false;
+      this.looking = true;
+      this.lastLookX = e.clientX;
+      this.lastLookY = e.clientY;
+      return;
+    }
     try {
       this.renderer.domElement.setPointerCapture(e.pointerId);
     } catch {
@@ -1234,7 +1284,13 @@ export class Game {
       else if (code === 'KeyH' || code === 'F1') this.hud.closeHelp();
       return;
     }
+    if (code === 'KeyP') {
+      e.preventDefault();
+      this.togglePhotoMode();
+      return;
+    }
     this.keys.add(code);
+    if (this.photoMode) return;
     switch (code) {
       case 'KeyE':
         this.handleInteract();
@@ -1272,6 +1328,10 @@ export class Game {
   }
 
   private handleEscape(): void {
+    if (this.photoMode) {
+      this.setPhotoMode(false);
+      return;
+    }
     if (this.hud.isNoteOpen) {
       this.closeNote();
       return;
@@ -1499,6 +1559,15 @@ export class Game {
     }
 
     this.updatePlayer(dt);
+    if (this.photoMode) {
+      for (const rig of rigs) rig.root.visible = false;
+      this.hud.setPointerVisible(false);
+      this.hud.setHoverLabel(null);
+      this.hoverAnchor = null;
+      this.hoverNote = null;
+      this.hasHover = false;
+      return;
+    }
     this.updateCameraBasis();
     const camPos = this._camPos;
     const camDir = this._camDir;
@@ -2112,6 +2181,7 @@ export class Game {
     this.endingShown = true;
     this.keys.clear();
     this.looking = false;
+    this.setPhotoMode(false);
     this.hud.showEnding(this.endingSummary);
   }
 
@@ -2248,6 +2318,7 @@ export class Game {
       this.beginPlayingState();
     }
     this.xrActive = true;
+    this.setPhotoMode(false);
     this.xrSaved = { x: this.playerPos.x, z: this.playerPos.z, yaw: this.yaw, pitch: this.pitch };
     this.keys.clear();
     this.looking = false;
@@ -2604,6 +2675,7 @@ export class Game {
       getState: () => ({
         phase: this.phase,
         canVR: this.canVR,
+        photoMode: this.photoMode,
         quality: this.quality,
         muted: this.muted,
         elapsedRun: this.elapsedRun,
