@@ -156,6 +156,16 @@ def add_oriented_ellipsoid(parts, center, radii, axes, segs=18, rings=12):
     parts.append(o)
 
 
+def make_oriented_ellipsoid(center, radii, axes, mat, segs=12, rings=8):
+    parts = []
+    add_oriented_ellipsoid(parts, center, radii, axes, segs=segs, rings=rings)
+    o = parts[0]
+    o.data.materials.append(mat)
+    for p in o.data.polygons:
+        p.use_smooth = True
+    return o
+
+
 def catmull_rom(ctrl, n_per_seg=8):
     pts = [Vector(c) for c in ctrl]
     if len(pts) == 2:
@@ -254,13 +264,16 @@ scene.render.fps_base = 1.0
 # placeholder materials; final ones are created after texture baking
 mat_skin_base = mat_simple("Pups_Skin_Mat", (0.80, 0.50, 0.36), 0.42)
 mat_fabric_base = mat_simple("Pups_Onesie_Mat", (0.35, 0.51, 0.66), 0.82)
-mat_rib = mat_simple("Pups_Rib_Mat", (0.155, 0.292, 0.445), 0.86)
-mat_snap = mat_simple("Pups_Snap_Mat", (0.85, 0.79, 0.68), 0.25)
-mat_lip = mat_simple("Pups_Lips_Mat", (0.52, 0.13, 0.14), 0.32)
-mat_mline = mat_simple("Pups_MouthLine_Mat", (0.18, 0.045, 0.045), 0.45)
-mat_hair = mat_simple("Pups_Hair_Mat", (0.035, 0.020, 0.012), 0.42)
-mat_brow = mat_simple("Pups_Brow_Mat", (0.12, 0.065, 0.035), 0.55)
-mat_lash = mat_simple("Pups_Lash_Mat", (0.025, 0.015, 0.010), 0.45)
+mat_rib = mat_simple("Pups_Rib_Mat", (0.13, 0.26, 0.42), 0.86)
+mat_snap = mat_simple("Pups_Snap_Mat", (0.90, 0.85, 0.74), 0.22)
+mat_seam = mat_simple("Pups_Seam_Mat", (0.16, 0.31, 0.48), 0.84)
+mat_applique = mat_simple("Pups_Applique_Mat", (0.90, 0.62, 0.18), 0.82)
+mat_nail = mat_simple("Pups_Nail_Mat", (0.77, 0.51, 0.48), 0.30)
+mat_lip = mat_simple("Pups_Lips_Mat", (0.72, 0.24, 0.25), 0.30)
+mat_mline = mat_simple("Pups_MouthLine_Mat", (0.22, 0.065, 0.07), 0.45)
+mat_hair = mat_simple("Pups_Hair_Mat", (0.050, 0.030, 0.018), 0.46)
+mat_brow = mat_simple("Pups_Brow_Mat", (0.31, 0.195, 0.13), 0.64)
+mat_lash = mat_simple("Pups_Lash_Mat", (0.030, 0.020, 0.013), 0.45)
 mat_eye = bpy.data.materials.new("Pups_Eye_Mat")
 mat_eye.use_nodes = True
 mat_eye.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.05
@@ -286,18 +299,18 @@ def mell(loc, radii, stiff=2.0):
     e.size_x, e.size_y, e.size_z = [r * K for r in radii]
 
 
-mell((0, 0.226, 0.070), (0.058, 0.060, 0.060))       # cranium
-mell((0, 0.242, 0.094), (0.040, 0.026, 0.028))       # forehead
-mell((0, 0.196, 0.080), (0.046, 0.044, 0.040))       # midface
-mell((0, 0.172, 0.076), (0.034, 0.028, 0.032))       # jaw
-mell((0.026, 0.183, 0.085), (0.026, 0.027, 0.025))   # cheek L
-mell((-0.026, 0.183, 0.085), (0.026, 0.027, 0.025))  # cheek R
-mell((0, 0.152, 0.080), (0.018, 0.015, 0.018))       # chin
-mell((0, 0.207, 0.117), (0.0042, 0.014, 0.0080))     # nose bridge
-mell((0, 0.194, 0.127), (0.0076, 0.0076, 0.0082))    # nose tip
-mell((0.0056, 0.191, 0.121), (0.0042, 0.0048, 0.0044))   # wing L
-mell((-0.0056, 0.191, 0.121), (0.0042, 0.0048, 0.0044))  # wing R
-mell((0, 0.128, 0.070), (0.023, 0.030, 0.024))       # neck (chubby)
+mell((0, 0.224, 0.071), (0.066, 0.057, 0.055))       # cranium (broad, round)
+mell((0, 0.238, 0.094), (0.050, 0.024, 0.026))       # forehead (wide, soft)
+mell((0, 0.197, 0.079), (0.047, 0.042, 0.040))       # midface
+mell((0, 0.172, 0.074), (0.035, 0.026, 0.029))       # jaw
+mell((0.025, 0.182, 0.080), (0.024, 0.027, 0.024))   # cheek L
+mell((-0.025, 0.182, 0.080), (0.024, 0.027, 0.024))  # cheek R
+mell((0, 0.155, 0.076), (0.016, 0.012, 0.014))       # chin
+mell((0, 0.207, 0.113), (0.0034, 0.011, 0.0060))     # nose bridge
+mell((0, 0.192, 0.122), (0.0064, 0.0064, 0.0068))    # nose tip
+mell((0.0048, 0.190, 0.117), (0.0036, 0.0040, 0.0038))   # wing L
+mell((-0.0048, 0.190, 0.117), (0.0036, 0.0040, 0.0038))  # wing R
+mell((0, 0.135, 0.066), (0.027, 0.031, 0.027))       # neck (chubby)
 bpy.context.view_layer.update()
 deps = bpy.context.evaluated_depsgraph_get()
 me = bpy.data.meshes.new_from_object(mbo.evaluated_get(deps))
@@ -309,13 +322,25 @@ voxel_remesh_obj(head, 0.0028, 2)
 # soft sculpt: philtrum, nostrils
 for v in head.data.vertices:
     co = v.co
-    dph = math.hypot(co.x, co.y - 0.183)
-    if dph < 0.007 and co.z > 0.10:
-        co.z -= 0.0014 * gauss(dph, 0.0026)
-    for nx in (-0.0036, 0.0036):
-        dno = math.hypot(co.x - nx, co.y - 0.192)
-        if dno < 0.0035 and co.z > 0.118:
-            co.z -= 0.0020 * gauss(dno, 0.0014)
+    dph = math.hypot(co.x, co.y - 0.180)
+    if dph < 0.006 and co.z > 0.098:
+        co.z -= 0.0012 * gauss(dph, 0.0024)
+    # soft hollow under lower lip and gentle chin dimple
+    dlip = math.hypot(co.x / 1.8, co.y - 0.158)
+    if dlip < 0.008 and co.z > 0.095:
+        co.z -= 0.0009 * gauss(dlip, 0.0032)
+    for nx in (-0.0033, 0.0033):
+        dno = math.hypot(co.x - nx, co.y - 0.189)
+        if dno < 0.0032 and co.z > 0.113:
+            co.z -= 0.0017 * gauss(dno, 0.0013)
+# smooth orbital hollows so eyelids sit flush with the surrounding face
+for v in head.data.vertices:
+    co = v.co
+    if co.z > 0.085:
+        for ex in (0.0228, -0.0228):
+            d = math.hypot((co.x - ex) / 1.15, (co.y - 0.199) / 0.88)
+            if d < 0.028:
+                co.z -= 0.0017 * gauss(d, 0.0115)
 head.data.update()
 
 bvh = BVHTree.FromPolygons([v.co.copy() for v in head.data.vertices], [tuple(p.vertices) for p in head.data.polygons])
@@ -331,17 +356,18 @@ def surface_x(y, z, default=0.055):
     return hit[0].x if hit[0] is not None else default
 
 
-R_EYE = 0.0138
-PROTRUDE = 0.0032
-LID_R = R_EYE + 0.0004
-LID_THICK = 0.0004
-CAV_R = LID_R + LID_THICK - 0.0001
-PHIMAX = 0.82
-TH_C = -0.02
-HALFOPEN = 0.48
+R_EYE = 0.0137
+PROTRUDE = 0.0014
+LID_R = R_EYE + 0.00018
+LID_THICK = 0.00018
+CAV_R = LID_R + LID_THICK - 0.00004
+PHIMAX = 0.87
+TH_C = -0.018
+HALFOPEN = 0.47
+HALFOPEN_LO = 0.41
 
-eyeL = Vector((0.0235, 0.204, 0.0))
-eyeR = Vector((-0.0235, 0.204, 0.0))
+eyeL = Vector((0.0228, 0.199, 0.0))
+eyeR = Vector((-0.0228, 0.199, 0.0))
 eyeL.z = surface_z(eyeL.x, eyeL.y) - R_EYE + PROTRUDE
 eyeR.z = surface_z(eyeR.x, eyeR.y) - R_EYE + PROTRUDE
 
@@ -359,37 +385,44 @@ head.data.materials.append(mat_skin_base)
 select_only(head)
 bpy.ops.object.shade_smooth()
 
-# ears (base + helix rim + lobe)
+# ears (base + helix rim + antihelix + lobe)
 ear_objs = []
+EAR_Y, EAR_Z = 0.203, 0.058
 for sx in (1, -1):
-    earx = surface_x(0.202, 0.064) - 0.0015
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=1, location=(sx * earx, 0.202, 0.064))
+    earx = surface_x(EAR_Y, EAR_Z) - 0.0024
+    ear_center = (sx * (earx + 0.0072), EAR_Y, EAR_Z)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=28, ring_count=18, radius=1, location=ear_center)
     ear = bpy.context.object
-    ear.scale = (0.0042, 0.0138, 0.0092)
-    ear.rotation_euler = (D(sx * 10), D(sx * -10), D(0))
+    ear.scale = (0.0064, 0.0180, 0.0130)
+    ear.rotation_euler = (D(sx * 12), D(sx * -20), D(sx * -14))
     apply_transforms(ear)
+    # carve concha bowl and soften inner face
     for v in ear.data.vertices:
-        if (v.co.x - sx * earx) * sx > 0:
-            d = math.hypot(v.co.y - 0.200, v.co.z - 0.063)
-            if d < 0.010:
-                v.co.x -= sx * 0.0032 * gauss(d, 0.0042)
+        dx = (v.co.x - sx * earx) * sx
+        d = math.hypot(v.co.y - EAR_Y + 0.001, v.co.z - EAR_Z)
+        if dx > 0.0005:
+            v.co.x -= sx * 0.0036 * gauss(d, 0.0048)
+        # push lobe slightly forward/inward
+        if d > 0.008 and abs(v.co.y - EAR_Y + 0.001) < 0.004 and v.co.z < EAR_Z:
+            v.co.x -= sx * 0.0012
     ear.data.update()
     for p in ear.data.polygons:
         p.use_smooth = True
     ear.data.materials.append(mat_skin_base)
     ear_objs.append(ear)
-    pts = []
-    rad = []
-    for i in range(15):
-        a = D(-30 + 250 * i / 14)
-        cy = 0.202 + 0.0122 * math.cos(a)
-        cz = 0.064 + 0.0080 * math.sin(a)
-        cx = sx * (earx + 0.0022 + 0.0012 * math.sin(a * 0.5))
-        pts.append(Vector((cx, cy, cz)))
-        rad.append(0.00135 * (0.55 + 0.45 * math.sin(math.pi * i / 14) ** 0.5))
-    rim = tube_mesh(pts, rad, mat_skin_base, sides=6, name="EarRim")
-    ear_objs.append(rim)
-    add_ellipsoid_part(ear_objs, (sx * earx, 0.1895, 0.0615), (0.0036, 0.0042, 0.0046), segs=16, rings=10)
+    # helix rim following outer edge
+    for r_scale, x_off, tube_r, a0, a1, nm in ((1.0, 0.0020, 0.00130, -35, 235, "EarRim"), (0.60, 0.0014, 0.00085, 20, 170, "EarAnti")):
+        pts = []
+        rad = []
+        for i in range(15):
+            a = D(a0 + (a1 - a0) * i / 14)
+            cy = EAR_Y - 0.001 + 0.0132 * r_scale * math.cos(a)
+            cz = EAR_Z + 0.0088 * r_scale * math.sin(a)
+            cx = sx * (earx + x_off + 0.0022 + 0.0010 * math.sin(a * 0.5))
+            pts.append(Vector((cx, cy, cz)))
+            rad.append(tube_r * (0.55 + 0.45 * math.sin(math.pi * i / 14) ** 0.5))
+        ear_objs.append(tube_mesh(pts, rad, mat_skin_base, sides=6, name=nm))
+    add_ellipsoid_part(ear_objs, (sx * (earx + 0.0020), EAR_Y - 0.0128, EAR_Z - 0.0010), (0.0038, 0.0044, 0.0048), segs=16, rings=10)
     ear_objs[-1].data.materials.append(mat_skin_base)
 head_all = join_objs([head] + ear_objs, "HeadAll")
 
@@ -415,7 +448,8 @@ for sx, ec in ((1, eyeL), (-1, eyeR)):
 def lid_patch(name, ec, upper=True):
     def theta_ap(phi):
         t = max(0.0, 1.0 - (phi / PHIMAX) ** 2)
-        return TH_C + (1 if upper else -1) * HALFOPEN * (t ** 0.62)
+        ho = HALFOPEN if upper else HALFOPEN_LO
+        return TH_C + (1 if upper else -1) * ho * (t ** 0.60)
 
     nphi, nth = 26, 6
     phis = [(-2.75 + 5.50 * i / (nphi - 1)) for i in range(nphi)]
@@ -460,31 +494,44 @@ lash_objs = {1: [], -1: []}
 for sx in (1, -1):
     pts = []
     rad = []
-    for i in range(13):
-        t = i / 12
-        x = sx * (0.0105 + 0.027 * t)
-        y = 0.2235 + 0.0042 * math.sin(t * math.pi) + 0.0015 * t
-        z = surface_z(x, y, 0.124) + 0.0007
+    for i in range(17):
+        t = i / 16
+        x = sx * (0.0082 + 0.0255 * t)
+        # gentle, low baby brow with soft arch and outer taper
+        y = 0.2052 + 0.0022 * math.sin(math.pi * (0.10 + 0.85 * t)) + 0.0005 * t
+        z = surface_z(x, y, 0.120) + 0.00045
         pts.append(Vector((x, y, z)))
-        rad.append(0.00115 * (0.30 + 0.70 * math.sin(math.pi * min(1, t * 1.02 + 0.04)) ** 0.6))
-    brow_objs.append(tube_mesh(pts, rad, mat_brow, sides=6, name="Brow"))
+        rad.append(0.00098 * (0.28 + 0.72 * math.sin(math.pi * min(1.0, 0.06 + 0.94 * t)) ** 0.50))
+    brow_objs.append(tube_mesh(pts, rad, mat_brow, sides=8, name="Brow"))
 for sx, ec in ((1, eyeL), (-1, eyeR)):
     Rl = LID_R + LID_THICK
-    for k in range(10):
-        phi = -0.58 + 1.16 * k / 9
+    for k in range(13):
+        phi = -0.54 + 1.08 * k / 12
         t = max(0.0, 1.0 - (phi / PHIMAX) ** 2)
-        th = TH_C + HALFOPEN * (t ** 0.62)
+        th = TH_C + HALFOPEN * (t ** 0.60)
         d = Vector((math.sin(phi) * math.cos(th), math.sin(th), math.cos(phi) * math.cos(th)))
         p0 = Vector(ec) + d * Rl
-        ldir = (d + Vector((0, 0.35, 0.75))).normalized()
-        L = 0.0030 * (0.65 + 0.35 * math.sin(math.pi * (k / 9 * 0.8 + 0.1)))
-        pts = [p0, p0 + ldir * L * 0.5, p0 + ldir * L + Vector((0, 0.0004, 0.0003))]
-        lash_objs[sx].append(tube_mesh(pts, [0.00028, 0.00022, 0.00004], mat_lash, sides=4, name="Lash"))
+        ldir = (d + Vector((0, 0.55, 0.55))).normalized()
+        L = 0.0023 * (0.55 + 0.45 * math.sin(math.pi * (k / 12 * 0.85 + 0.08)))
+        p1 = p0 + ldir * L * 0.55
+        p2 = p1 + (ldir + Vector((0, 0.35, -0.15))).normalized() * L * 0.5
+        lash_objs[sx].append(tube_mesh([p0, p1, p2], [0.00023, 0.00017, 0.000035], mat_lash, sides=4, name="Lash"))
+    # soft upper lash-line rim along the aperture
+    rim_pts = []
+    rim_rad = []
+    for k in range(15):
+        phi = -0.74 + 1.48 * k / 14
+        t = max(0.0, 1.0 - (phi / PHIMAX) ** 2)
+        th = TH_C + HALFOPEN * (t ** 0.60)
+        d = Vector((math.sin(phi) * math.cos(th), math.sin(th), math.cos(phi) * math.cos(th)))
+        rim_pts.append(Vector(ec) + d * (Rl - 0.00005))
+        rim_rad.append(0.00026 * (0.35 + 0.65 * math.sin(math.pi * k / 14) ** 0.5))
+    lash_objs[sx].append(tube_mesh(rim_pts, rim_rad, mat_lash, sides=4, name="LashLine"))
 
 # lips
 def lip_mesh(name, upper=True):
-    halfw = 0.0140
-    y_m = 0.172
+    halfw = 0.0142
+    y_m = 0.169
     n_u = 14
     n_v = 6
     verts = []
@@ -532,17 +579,19 @@ lip_up = lip_mesh("LipUp", True)
 lip_lo = lip_mesh("LipLo", False)
 pts = []
 rad = []
-for i in range(17):
-    t = -1 + 2 * i / 16
-    x = t * 0.0133
-    y = 0.172 + 0.0026 * t * t
-    z = surface_z(x, y, 0.11) + 0.0028
+for i in range(19):
+    t = -1 + 2 * i / 18
+    x = t * 0.0137
+    y = 0.169 + 0.0028 * t * t
+    z = surface_z(x, y, 0.11) + 0.0029
+    # tiny upturned smile at corners
+    z += 0.0007 * (t * t) * (1 if abs(t) > 0.55 else 0.0)
     pts.append(Vector((x, y, z)))
-    rad.append(0.00042 * (0.4 + 0.6 * (1 - t * t)))
+    rad.append(0.00040 * (0.35 + 0.65 * (1 - t * t)))
 mouth_line = tube_mesh(pts, rad, mat_mline, sides=4, name="MouthLine")
 
-# hair (sparse dark baby fuzz on crown/back)
-def make_hair(n=600):
+# hair (sparse dark baby fuzz on crown/back + soft hairline wisps)
+def make_hair(n=900):
     verts = []
     faces = []
 
@@ -560,7 +609,7 @@ def make_hair(n=600):
             ref = Vector((0, 0, 1)) if abs(tang.z) < 0.9 else Vector((1, 0, 0))
             u = tang.cross(ref).normalized()
             v = tang.cross(u).normalized()
-            r = r0 * (1 - 0.82 * i / (n - 1))
+            r = r0 * (1 - 0.88 * (i / (n - 1)) ** 0.85)
             for k in range(3):
                 a = 2 * math.pi * k / 3
                 verts.append(p + (u * math.cos(a) + v * math.sin(a)) * r)
@@ -574,14 +623,14 @@ def make_hair(n=600):
         faces.append((base + 2, base + 1, base))
         faces.append((base + (n - 1) * 3, base + (n - 1) * 3 + 1, base + (n - 1) * 3 + 2))
 
-    cran_c = Vector((0, 0.230, 0.072))
-    crown = Vector((0, 0.270, 0.086))
+    cran_c = Vector((0, 0.226, 0.072))
+    crown = Vector((0, 0.266, 0.088))
     made = 0
     tries = 0
-    while made < n and tries < n * 14:
+    while made < n and tries < n * 16:
         tries += 1
         th = random.uniform(0, math.pi * 2)
-        ph = random.uniform(0.0, 1.35)
+        ph = random.uniform(0.0, 1.42)
         d = Vector((math.sin(ph) * math.cos(th), math.cos(ph) * 0.85, math.cos(ph) * 1.05))
         d.normalize()
         hit = bvh.ray_cast(cran_c + d * 0.2, -d)
@@ -589,36 +638,47 @@ def make_hair(n=600):
             continue
         root = hit[0].copy()
         nrm = hit[1].normalized()
-        y_min = 0.218 + 0.29 * max(0.0, root.z - 0.04)
-        if root.y < y_min or root.z < 0.010 or root.z > 0.135:
+        y_min = 0.220 + 0.36 * max(0.0, root.z - 0.04)
+        # gently irregular baby hairline, lower at temples
+        y_min += 0.007 * math.sin(root.x * 95.0 + 0.8) + 0.004 * math.sin(root.x * 230.0 + 2.1)
+        if abs(root.x) > 0.042:
+            y_min -= 0.014 * smoothstep(0.042, 0.060, abs(root.x))
+        if root.y < y_min - 0.002 or root.z < 0.006 or root.z > 0.136:
+            continue
+        # feather the hairline: sparse short wisps at the very edge
+        keep = smoothstep(y_min - 0.002, y_min + 0.012, root.y)
+        if random.random() > keep:
             continue
         to_crown = root - crown
         radial = Vector((to_crown.x, to_crown.y * 0.35, 0.0))
         if radial.length < 1e-4:
             radial = Vector((1, 0, 0))
         radial.normalize()
-        swirl = Vector((-radial.y, radial.x, 0.0)) * random.uniform(0.25, 0.7)
+        swirl = Vector((-radial.y, radial.x, 0.0)) * random.uniform(0.20, 0.80)
         tang = radial + swirl
+        # tiny natural chaos in direction
+        tang += Vector((random.uniform(-0.25, 0.25), random.uniform(-0.2, 0.2), 0.0))
         tang -= nrm * tang.dot(nrm)
         if tang.length < 1e-4:
             tang = Vector((1, 0, 0))
         tang.normalize()
-        L = random.uniform(0.008, 0.018)
-        curl_side = Vector((-tang.y, tang.x, 0.0)) * random.uniform(-1, 1) * 0.0025
+        L = random.uniform(0.010, 0.016) + 0.006 * smoothstep(0.238, 0.266, root.y)
+        curl_side = Vector((-tang.y, tang.x, 0.0)) * random.uniform(-1, 1) * 0.0038
         p0 = root - nrm * 0.0007
         pts = [p0]
         cur = root.copy()
         tcur = tang.copy()
-        for k in range(1, 3):
-            frac = k / 2.0
-            cur = cur + tcur * (L * 0.52) + curl_side * (0.35 * frac) + Vector((0, 0, 0.0006))
+        nseg = 3
+        for k in range(1, nseg + 1):
+            frac = k / float(nseg)
+            cur = cur + tcur * (L * 0.42) + curl_side * (0.30 * frac) + Vector((0, 0, 0.0005))
             near = bvh.find_nearest(cur)
             if near[0] is None:
                 break
             loc, n2, _, _ = near
             n2 = n2.normalized()
-            lift = 0.00022 + 0.0014 * (frac ** 1.4) + random.uniform(0.0, 0.0003)
-            p = loc + n2 * lift + curl_side * (0.4 * frac)
+            lift = 0.00016 + 0.0018 * (frac ** 1.35) + random.uniform(0.0, 0.0003)
+            p = loc + n2 * lift + curl_side * (0.45 * frac)
             pts.append(p)
             cur = loc.copy()
             tcur = (tcur - n2 * tcur.dot(n2))
@@ -626,17 +686,50 @@ def make_hair(n=600):
                 tcur = Vector((1, 0, 0))
             tcur.normalize()
         if len(pts) >= 3:
-            add_strand(pts, random.uniform(0.00030, 0.00048))
+            add_strand(pts, random.uniform(0.00030, 0.00046))
             made += 1
+
+    # soft vellus baby fuzz along hairline / temples
+    fuzz = 110
+    made = 0
+    tries = 0
+    while made < fuzz and tries < fuzz * 20:
+        tries += 1
+        th = random.uniform(-0.9, 0.9) * math.pi
+        ph = random.uniform(0.30, 1.05)
+        d = Vector((math.sin(ph) * math.sin(th), math.cos(ph) * 0.92, math.cos(ph) * 0.95))
+        d.normalize()
+        hit = bvh.ray_cast(cran_c + d * 0.2, -d)
+        if hit[0] is None:
+            continue
+        root = hit[0].copy()
+        nrm = hit[1].normalized()
+        if root.y < 0.205 or root.z < 0.035 or root.z > 0.128:
+            continue
+        tang = Vector((-nrm.y, nrm.x, 0.0))
+        if tang.length < 1e-4:
+            tang = Vector((1, 0, 0))
+        tang = (tang.normalized() * 0.4 + Vector((root.x, 0.25, -0.15))).normalized()
+        tang -= nrm * tang.dot(nrm)
+        tang.normalize()
+        L = random.uniform(0.005, 0.010)
+        p0 = root - nrm * 0.0005
+        p1 = root + tang * L * 0.5 + nrm * 0.0006
+        near = bvh.find_nearest(root + tang * L)
+        if near[0] is None:
+            continue
+        p2 = near[0] + near[1].normalized() * random.uniform(0.0008, 0.0015)
+        add_strand([p0, p1, p2], random.uniform(0.00014, 0.00022))
+        made += 1
     return new_mesh_obj("Hair", verts, faces, mat_hair)
 
 
-hair_obj = make_hair(600)
+hair_obj = make_hair(900)
 
 # transform whole head group: slightly bigger (baby proportions) and closer to torso
 HEAD_PIVOT = Vector((0, 0.205, 0.080))
-HEAD_SCALE = 1.06
-HEAD_SHIFT = Vector((0, -0.016, 0.0))
+HEAD_SCALE = 1.035
+HEAD_SHIFT = Vector((0, -0.012, 0.0))
 HEAD_M = Matrix.Translation(HEAD_PIVOT + HEAD_SHIFT) @ Matrix.Scale(HEAD_SCALE, 4) @ Matrix.Translation(-HEAD_PIVOT)
 head_group = [head_all, hair_obj, lip_up, lip_lo, mouth_line] + lid_up_objs + lid_lo_objs + brow_objs + eye_objs
 for o in lash_objs[1] + lash_objs[-1]:
@@ -655,6 +748,7 @@ eye_centers = {"L": eyeL_t, "R": eyeR_t}
 # ----------------------------------------------------------------------------
 log("building arms and hands")
 arm_info = {}
+nail_specs = []
 
 
 def build_arm(sx):
@@ -680,17 +774,17 @@ def build_arm(sx):
     parts = []
     add_oriented_ellipsoid(parts, palm_c, (0.016, 0.0155, 0.0072), (f, s, n))
     fingers = [
-        ("index", 0.0115, 0.026, 0.0042),
-        ("middle", 0.0038, 0.028, 0.0044),
-        ("ring", -0.0038, 0.026, 0.0042),
-        ("pinky", -0.0112, 0.021, 0.0038),
+        ("index", 0.0128, 0.031, 0.0039),
+        ("middle", 0.0043, 0.034, 0.0041),
+        ("ring", -0.0043, 0.031, 0.0039),
+        ("pinky", -0.0124, 0.025, 0.0035),
     ]
     finger_info = []
     for name, off, L, r in fingers:
-        base = palm_c + f * 0.011 + s * off
-        d0 = (f + s * (off * 10.5) + n * 0.10).normalized()
+        base = palm_c + f * 0.010 + s * off
+        d0 = (f + s * (off * 11.5) + n * 0.06).normalized()
         p1 = base + d0 * L * 0.55
-        d1 = (d0 + n * 0.42).normalized()
+        d1 = (d0 + n * 0.24).normalized()
         p2 = p1 + d1 * L * 0.45
         pts_f = [base - d0 * 0.004, base, base.lerp(p1, 0.5), p1, p1.lerp(p2, 0.5), p2]
         rad_f = [r * 1.02, r, r * 0.98, r * 0.94, r * 0.9, r * 0.72]
@@ -709,11 +803,21 @@ def build_arm(sx):
     add_ellipsoid_part(parts, tp2, (r * 0.74,) * 3, segs=10, rings=8)
     parts[-1].data.materials.append(mat_skin_base)
     finger_info.append(("thumb", tbase, tp2, r, (tp2 - tbase).normalized()))
+    # nails on dorsal side of each digit
+    for fname, base, tip, fr, fdir in finger_info:
+        dorsal = Vector((0, 0, -1))
+        dorsal = (dorsal - fdir * dorsal.dot(fdir))
+        if dorsal.dot(n) > 0:
+            dorsal = -dorsal
+        dorsal = dorsal.normalized()
+        side_ax = fdir.cross(dorsal).normalized()
+        nc = tip - fdir * (fr * 0.55) + dorsal * (fr * 0.56)
+        nail_specs.append((nc, (fr * 0.80, fr * 0.56, 0.00060), (fdir, side_ax, dorsal), fname + "." + side))
     for p in parts:
         if not p.data.materials:
             p.data.materials.append(mat_skin_base)
     hand = join_objs(parts, "Hand_" + side)
-    voxel_remesh_obj(hand, 0.0019, 1)
+    voxel_remesh_obj(hand, 0.00172, 1)
     hand.data.materials.clear()
     hand.data.materials.append(mat_skin_base)
     arm = join_objs([arm_tube, hand], "Arm_" + side)
@@ -768,7 +872,7 @@ def build_leg(sx):
     fore = Vector((A.x, A.y, 0.032)) + f * 0.028
     add_oriented_ellipsoid(base_parts, heel, (0.015, 0.017, 0.022), (f, s, n))
     add_oriented_ellipsoid(base_parts, mid, (0.018, 0.020, 0.019), (f, s, n))
-    add_oriented_ellipsoid(base_parts, fore, (0.014, 0.023, 0.015), (f, s, n))
+    add_oriented_ellipsoid(base_parts, fore, (0.012, 0.021, 0.0135), (f, s, n))
     for p in base_parts:
         if not p.data.materials:
             p.data.materials.append(mat_skin_base)
@@ -777,14 +881,18 @@ def build_leg(sx):
     foot_base.data.materials.clear()
     foot_base.data.materials.append(mat_skin_base)
     toe_parts = []
-    toe_offsets = [(-0.0150, 0.0085, 0.018), (-0.0045, 0.0068, 0.016), (0.0040, 0.0062, 0.015), (0.0115, 0.0058, 0.014), (0.0180, 0.0053, 0.012)]
+    toe_offsets = [(-0.0152, 0.0082, 0.020), (-0.0046, 0.0066, 0.018), (0.0040, 0.0061, 0.017), (0.0115, 0.0057, 0.016), (0.0178, 0.0052, 0.014)]
     for i, (off, r, L) in enumerate(toe_offsets):
-        base = Vector((A.x, A.y, 0.030)) + f * 0.036 + s * off
+        base = Vector((A.x, A.y, 0.030)) + f * 0.040 + s * off
         d = (f + s * (off * 3.0) + n * 0.03).normalized()
         tip = base + d * L
         toe_parts.append(tube_mesh([base - d * 0.004, base, base.lerp(tip, 0.5), tip], [r, r, r * 0.96, r * 0.80], mat_skin_base, sides=10, name="Toe"))
         add_ellipsoid_part(toe_parts, tip, (r * 0.80,) * 3, segs=10, rings=8)
         toe_parts[-1].data.materials.append(mat_skin_base)
+        tdorsal = (n - d * n.dot(d)).normalized()
+        tside = d.cross(tdorsal).normalized()
+        nc = tip - d * (r * 0.52) + tdorsal * (r * 0.44)
+        nail_specs.append((nc, (r * 0.60, r * 0.44, 0.00055), (d, tside, tdorsal), "toe." + side))
     foot = join_objs([foot_base] + toe_parts, "Foot_" + side)
     ball = Vector((A.x, A.y, 0.038)) + f * 0.036
     toe_tip = Vector((A.x, A.y, 0.036)) + f * 0.054
@@ -799,6 +907,18 @@ for sx in (1, -1):
     leg_info[sx] = info
     leg_parts_all.append(leg)
     foot_parts_all.append(foot)
+
+# ----------------------------------------------------------------------------
+# NAILS (separate glossy material, skinned to digits)
+# ----------------------------------------------------------------------------
+log("building nails")
+nail_objs = []
+for nc, radii, axes, bone in nail_specs:
+    o = make_oriented_ellipsoid(nc, radii, axes, mat_nail, segs=14, rings=8)
+    o.name = "Nail_" + bone.replace(".", "_")
+    vg = o.vertex_groups.new(name=bone)
+    vg.add(list(range(len(o.data.vertices))), 1.0, "REPLACE")
+    nail_objs.append(o)
 
 # ----------------------------------------------------------------------------
 # ONESIE (romper: torso + short sleeves + short legs + ribbed bands + snaps)
@@ -852,9 +972,10 @@ def build_torso():
             ct, st = math.cos(th), math.sin(th)
             x = a * math.copysign(abs(ct) ** (2 / exp), ct)
             z = c + b * math.copysign(abs(st) ** (2 / exp), st)
-            fold = 0.0016 * math.sin(y * 95 + 2.5 * math.sin(th * 3)) * math.exp(-((y + 0.005) / 0.045) ** 2) * (0.35 + 0.65 * max(0, st))
-            fold += 0.0012 * math.sin(th * 7 + y * 30) * math.exp(-((y - 0.070) / 0.02) ** 2)
-            fold += 0.0008 * mnoise.noise(Vector((x * 45, y * 45, z * 45)))
+            fold = 0.0023 * math.sin(y * 95 + 2.5 * math.sin(th * 3)) * math.exp(-((y + 0.005) / 0.050) ** 2) * (0.35 + 0.65 * max(0, st))
+            fold += 0.0017 * math.sin(th * 7 + y * 30) * math.exp(-((y - 0.070) / 0.022) ** 2)
+            fold += 0.0014 * math.sin(th * 5 - y * 60) * math.exp(-((y - 0.018) / 0.020) ** 2) * (0.4 + 0.6 * abs(ct))
+            fold += 0.0009 * mnoise.noise(Vector((x * 45, y * 45, z * 45)))
             dx = x
             dz = z - c
             ln = math.hypot(dx, dz) or 1.0
@@ -1005,16 +1126,81 @@ def snap_obj(loc, normal, r=0.0042):
 
 snap_objs = []
 torso_bvh = BVHTree.FromPolygons([v.co.copy() for v in torso.data.vertices], [tuple(p.vertices) for p in torso.data.polygons])
+
+
+def torso_front_pt(x, y, off=0.0):
+    h = torso_bvh.ray_cast(Vector((x, y, 0.4)), Vector((0, 0, -1)))
+    if h[0] is None:
+        return None
+    return h[0] + h[1].normalized() * off
+
+
+def torso_side_pt(sx, y, off=0.0, z=0.066):
+    h = torso_bvh.ray_cast(Vector((sx * 0.3, y, z)), Vector((-sx, 0, 0)))
+    if h[0] is None:
+        return None
+    return h[0] + h[1].normalized() * off
+
+
+def seam_tube(pts, r=0.00110, name="Seam"):
+    pts = [p for p in pts if p is not None]
+    if len(pts) < 2:
+        return None
+    curve = catmull_rom(pts, 3)
+    return tube_mesh(curve, [r * (0.75 + 0.25 * math.sin(math.pi * i / max(1, len(curve) - 1))) for i in range(len(curve))], mat_seam, sides=6, name=name)
+
+
+seam_objs = []
+# front placket stitch lines
+for xx in (-0.0052, 0.0052):
+    pts = [torso_front_pt(xx, 0.010 + 0.082 * i / 10, 0.00045) for i in range(11)]
+    seam_objs.append(seam_tube(pts, 0.00105, "SeamPlacket"))
+pts = [torso_front_pt(-0.0052 + 0.0104 * i / 4, 0.009, 0.00045) for i in range(5)]
+seam_objs.append(seam_tube(pts, 0.00095, "SeamPlacketHem"))
+# shoulder seams
+for sx in (1, -1):
+    ctrl = [(0.018, 0.086), (0.032, 0.083), (0.046, 0.076), (0.057, 0.065)]
+    pts = [torso_front_pt(sx * x, y, 0.00045) for x, y in ctrl]
+    seam_objs.append(seam_tube(pts, 0.00110, "SeamShoulder"))
+# side seams
+for sx in (1, -1):
+    ys = [0.050, 0.030, 0.008, -0.016, -0.038, -0.055]
+    pts = [torso_side_pt(sx, y, 0.00045, z=0.066) for y in ys]
+    seam_objs.append(seam_tube(pts, 0.00105, "SeamSide"))
+
+# little embroidered star applique on the chest
+def star_applique(cx, cy, r_out=0.0110, r_in=0.0046, thick=0.0022):
+    N = 10
+    ring = []
+    for i in range(N):
+        a = math.pi / 2 + 2 * math.pi * i / N
+        r = r_out if i % 2 == 0 else r_in
+        ring.append(torso_front_pt(cx + r * math.cos(a), cy + r * math.sin(a), 0.00018))
+    base_c = torso_front_pt(cx, cy, 0.00018)
+    up = Vector((0, 0, 1))
+    ctr = base_c + up * thick
+    top = [p + up * thick for p in ring]
+    verts = [ctr] + top + ring
+    faces = []
+    for i in range(N):
+        j = (i + 1) % N
+        faces.append((0, 1 + i, 1 + j))
+        faces.append((1 + i, 1 + N + i, 1 + N + j, 1 + j))
+    o = new_mesh_obj("StarApplique", [tuple(v) for v in verts], faces, mat_applique)
+    return o
+
+
+star_obj = star_applique(0.032, 0.054)
 for yy in (0.016, 0.034, 0.052):
     h = torso_bvh.ray_cast(Vector((0, yy, 0.4)), Vector((0, 0, -1)))
     if h[0] is not None:
-        snap_objs.append(snap_obj(h[0], h[1], 0.0038))
+        snap_objs.append(snap_obj(h[0], h[1], 0.0043))
 for xx in (-0.013, 0.0, 0.013):
     snap_objs.append(snap_obj(Vector((xx, -0.093, 0.070)), Vector((0, -0.5, 0.85)), 0.0036))
 
 # fabric parts (to be baked as one UV atlas) vs solid detail parts
 onesie_fabric_parts = [torso] + sleeve_objs + romper_leg_objs
-onesie_detail_parts = cuff_objs + leg_cuff_objs + [collar_obj] + snap_objs
+onesie_detail_parts = cuff_objs + leg_cuff_objs + [collar_obj] + snap_objs + seam_objs + [star_obj]
 
 log("geometry built, total raw tris:",
     sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in bpy.data.objects if o.type == "MESH"))
@@ -1046,26 +1232,30 @@ def generate_eye_texture():
     v = 0.5 - (yy + 0.5) / S
     r = np.sqrt(u * u + v * v)
     ang = np.arctan2(v, u)
-    sclera = np.array([0.87, 0.85, 0.81], np.float32)
+    sclera = np.array([0.89, 0.865, 0.825], np.float32)
     col = np.zeros((S, S, 3), np.float32)
     col[:] = sclera
-    edge = np.clip((r - 0.28) / 0.20, 0, 1)
-    col -= edge[..., None] * np.array([0.04, 0.05, 0.06], np.float32)
-    vein = np.clip(np.sin(ang * 9 + 2.0 * np.sin(r * 22)) * 0.5 + 0.5, 0, 1) ** 8 * np.clip((r - 0.33) / 0.1, 0, 1)
-    col -= vein[..., None] * np.array([0.10, 0.16, 0.14], np.float32)
-    R_IRIS, R_PUPIL = 0.268, 0.100
+    edge = np.clip((r - 0.26) / 0.22, 0, 1)
+    col -= edge[..., None] * np.array([0.04, 0.045, 0.05], np.float32)
+    # faint warm veins toward outer sclera
+    vein = np.clip(np.sin(ang * 11 + 2.0 * np.sin(r * 22)) * 0.5 + 0.5, 0, 1) ** 10 * np.clip((r - 0.34) / 0.10, 0, 1)
+    col -= vein[..., None] * np.array([0.05, 0.11, 0.10], np.float32)
+    R_IRIS, R_PUPIL = 0.242, 0.092
     t = np.clip(r / R_IRIS, 0, 1)
-    c_outer = np.array([0.11, 0.050, 0.022], np.float32)
-    c_mid = np.array([0.36, 0.18, 0.070], np.float32)
-    c_inner = np.array([0.58, 0.33, 0.13], np.float32)
+    c_outer = np.array([0.115, 0.050, 0.024], np.float32)
+    c_mid = np.array([0.40, 0.205, 0.080], np.float32)
+    c_inner = np.array([0.66, 0.36, 0.14], np.float32)
     g = np.zeros((S, S, 3), np.float32)
     for i in range(3):
         g[..., i] = np.where(t < 0.55, c_inner[i] + (c_mid[i] - c_inner[i]) * (t / 0.55), c_mid[i] + (c_outer[i] - c_mid[i]) * ((t - 0.55) / 0.45))
-    fib = 0.5 + 0.5 * np.sin(ang * 46 + 3.0 * np.sin(ang * 7 + r * 30)) * np.sin(ang * 23 + 1.3)
-    fib = (fib - 0.5) * 0.16
-    g += fib[..., None] * np.array([0.8, 0.55, 0.25], np.float32)
-    limb = np.clip((t - 0.84) / 0.16, 0, 1)
-    g *= (1.0 - 0.55 * limb)[..., None]
+    fib = 0.5 + 0.5 * np.sin(ang * 52 + 3.0 * np.sin(ang * 7 + r * 30)) * np.sin(ang * 26 + 1.3)
+    fib = (fib - 0.5) * 0.20
+    g += fib[..., None] * np.array([0.85, 0.58, 0.26], np.float32)
+    # collarette ring around pupil
+    coll = np.exp(-((t - 0.36) / 0.07) ** 2) * 0.16
+    g += coll[..., None] * np.array([0.9, 0.55, 0.22], np.float32)
+    limb = np.clip((t - 0.82) / 0.18, 0, 1)
+    g *= (1.0 - 0.62 * limb)[..., None]
     mask = np.clip((R_IRIS - r) / 0.006, 0, 1)[..., None]
     col = col * (1 - mask) + g * mask
     pmask = np.clip((R_PUPIL - r) / 0.004, 0, 1)[..., None]
@@ -1075,7 +1265,7 @@ def generate_eye_texture():
         d2 = (u - cx) ** 2 + (v - cy) ** 2
         return np.exp(-d2 / (2 * sig * sig)) * amp
 
-    hl = np.clip(spot(-0.075, 0.095, 0.024, 0.92) + spot(0.062, -0.072, 0.011, 0.55) + spot(-0.100, 0.040, 0.009, 0.38), 0, 1)[..., None]
+    hl = np.clip(spot(-0.058, 0.034, 0.017, 0.88) + spot(0.048, -0.058, 0.010, 0.40), 0, 1)[..., None]
     col = col * (1 - hl) + np.array([1.0, 0.98, 0.95], np.float32) * hl
     arr = (np.clip(col, 0, 1) * 255).astype(np.uint8)
     path = os.path.join(tempfile.gettempdir(), "pups_eye_tex.png")
@@ -1096,11 +1286,11 @@ def setup_eye_material(img):
     tex = nt.nodes.new("ShaderNodeTexImage")
     tex.image = img
     nt.links.new(tex.outputs["Color"], bs.inputs["Base Color"])
-    bs.inputs["Roughness"].default_value = 0.04
+    bs.inputs["Roughness"].default_value = 0.07
     if "Coat Weight" in bs.inputs:
-        bs.inputs["Coat Weight"].default_value = 1.0
-        bs.inputs["Coat Roughness"].default_value = 0.03
-    bs.inputs["Specular IOR Level"].default_value = 0.6
+        bs.inputs["Coat Weight"].default_value = 0.65
+        bs.inputs["Coat Roughness"].default_value = 0.04
+    bs.inputs["Specular IOR Level"].default_value = 0.5
 
 
 def smart_unwrap(o, margin=0.015, angle=66.0):
@@ -1148,24 +1338,32 @@ def bake_to_image(obj, mat, img, bake_type, pass_filter=None):
 def paint_skin_vertex_colors(body):
     me = body.data
     ca = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
-    base = Vector((0.77, 0.43, 0.30))
-    blush_c = Vector((0.77, 0.16, 0.14))
-    warm_c = Vector((0.66, 0.28, 0.21))
-    dark_c = Vector((0.35, 0.20, 0.12))
+    base = Vector((0.80, 0.43, 0.30))
+    blush_c = Vector((0.82, 0.18, 0.15))
+    warm_c = Vector((0.70, 0.30, 0.22))
+    cool_c = Vector((0.72, 0.42, 0.33))
+    dark_c = Vector((0.36, 0.21, 0.13))
+    crease_c = Vector((0.55, 0.27, 0.20))
+    # project face landmarks onto the final (post-transform) skin surface
+    def face_pt(x, y, off=0.0, default=0.12):
+        hit = bvh.ray_cast(Vector((x, y, 0.4)), Vector((0, 0, -1)))
+        if hit[0] is None:
+            return HEAD_M @ Vector((x, y, default))
+        return hit[0] + hit[1].normalized() * off
     # world-space landmarks
-    cheek_l = HEAD_M @ Vector((0.030, 0.182, 0.114))
-    cheek_r = HEAD_M @ Vector((-0.030, 0.182, 0.114))
-    nose_t = HEAD_M @ Vector((0.0, 0.192, 0.131))
-    chin_t = HEAD_M @ Vector((0.0, 0.148, 0.102))
-    ear_l = HEAD_M @ Vector((0.058, 0.202, 0.064))
-    ear_r = HEAD_M @ Vector((-0.058, 0.202, 0.064))
+    cheek_l = face_pt(0.0315, 0.180)
+    cheek_r = face_pt(-0.0315, 0.180)
+    nose_t = face_pt(0.0, 0.1935)
+    chin_t = face_pt(0.0, 0.157)
+    ear_l = HEAD_M @ Vector((0.064, 0.203, 0.058))
+    ear_r = HEAD_M @ Vector((-0.064, 0.203, 0.058))
     eye_l = eyeL_t
     eye_r = eyeR_t
-    scalp_c = HEAD_M @ Vector((0.0, 0.258, 0.092))
-    nostril_l = HEAD_M @ Vector((0.0036, 0.191, 0.129))
-    nostril_r = HEAD_M @ Vector((-0.0036, 0.191, 0.129))
-    mcorner_l = HEAD_M @ Vector((0.0145, 0.171, 0.112))
-    mcorner_r = HEAD_M @ Vector((-0.0145, 0.171, 0.112))
+    scalp_c = HEAD_M @ Vector((0.0, 0.252, 0.090))
+    nostril_l = face_pt(0.0030, 0.190)
+    nostril_r = face_pt(-0.0030, 0.190)
+    mcorner_l = face_pt(0.0150, 0.1705)
+    mcorner_r = face_pt(-0.0150, 0.1705)
     # per-vertex color cache
     vcols = []
     for v in me.vertices:
@@ -1174,52 +1372,77 @@ def paint_skin_vertex_colors(body):
         # scalp tint under hair
         if p.y > 0.19 and p.z > 0.05:
             d = (p - scalp_c).length
-            hair_mask = smoothstep(0.075, 0.02, d) * 0.55 if p.y > 0.205 + 0.2 * max(0.0, p.z - 0.10) else 0.0
-            # restrict to top/back of cranium
-            if p.y < 0.238 and p.z > 0.09:
-                hair_mask *= smoothstep(0.238, 0.252, p.y)
+            hair_mask = smoothstep(0.078, 0.022, d) * 0.58 if p.y > 0.200 + 0.20 * max(0.0, p.z - 0.10) else 0.0
+            if p.y < 0.236 and p.z > 0.09:
+                hair_mask *= smoothstep(0.236, 0.250, p.y)
             if hair_mask > 0:
-                c = c.lerp(dark_c, hair_mask * 0.5)
-        # masks
+                c = c.lerp(dark_c, hair_mask * 0.55)
+        # blush: cheeks, nose, chin, ears, eyelids
         m_blush = 0.0
-        for q, w in ((cheek_l, 0.62), (cheek_r, 0.62), (nose_t, 0.44), (chin_t, 0.18), (ear_l, 0.36), (ear_r, 0.36)):
+        for q, w, sg in ((cheek_l, 0.86, 0.0185), (cheek_r, 0.86, 0.0185), (nose_t, 0.52, 0.0125), (chin_t, 0.24, 0.012), (ear_l, 0.48, 0.012), (ear_r, 0.48, 0.012)):
             d = (p - q).length
-            m_blush = max(m_blush, w * gauss(d, 0.016))
-        # eyelid warmth
+            m_blush = max(m_blush, w * gauss(d, sg))
         for q in (eye_l, eye_r):
             d = (p - q).length
             if d < 0.025 and p.y > q.y - 0.012:
-                m_blush = max(m_blush, 0.26 * gauss(d, 0.013))
+                m_blush = max(m_blush, 0.24 * gauss(d, 0.013))
         # knees / elbows / hands / feet / toes / heels
         for sx in (1, -1):
             li = leg_info[sx]
             K = li["K"]
             knee = Vector((K.x, K.y, 0.094))
-            m_blush = max(m_blush, 0.32 * gauss((p - knee).length, 0.020))
+            m_blush = max(m_blush, 0.36 * gauss((p - knee).length, 0.020))
             elbow = Vector((arm_info[sx]["E"].x, arm_info[sx]["E"].y, 0.082))
-            m_blush = max(m_blush, 0.24 * gauss((p - elbow).length, 0.018))
+            m_blush = max(m_blush, 0.26 * gauss((p - elbow).length, 0.018))
             heel = Vector((li["heel"].x, li["heel"].y, 0.030))
-            m_blush = max(m_blush, 0.28 * gauss((p - heel).length, 0.017))
+            m_blush = max(m_blush, 0.32 * gauss((p - heel).length, 0.017))
             for name, basep, tip, r, fdir in arm_info[sx]["fingers"]:
                 d = (p - tip).length
-                m_blush = max(m_blush, 0.32 * gauss(d, 0.010))
+                m_blush = max(m_blush, 0.34 * gauss(d, 0.010))
             toe_c = Vector((li["A"].x, li["A"].y, 0.030)) + li["f"] * 0.048
-            m_blush = max(m_blush, 0.32 * gauss((p - toe_c).length, 0.016))
+            m_blush = max(m_blush, 0.34 * gauss((p - toe_c).length, 0.016))
+            # palm / sole warmth
+            palm = arm_info[sx]["palm_c"]
+            m_blush = max(m_blush, 0.20 * gauss((p - palm).length, 0.022))
+            ball = li["ball"]
+            m_blush = max(m_blush, 0.18 * gauss((p - Vector((ball.x, ball.y, 0.030))).length, 0.022))
         # neck crease warmth
-        if 0.085 < p.y < 0.13 and abs(p.x) < 0.05:
-            m_blush = max(m_blush, 0.18 * gauss(p.y - 0.105, 0.012))
+        if 0.082 < p.y < 0.132 and abs(p.x) < 0.05:
+            nb = max(gauss(p.y - 0.098, 0.0065), 0.7 * gauss(p.y - 0.112, 0.0060))
+            if nb > 0.02:
+                c = c.lerp(crease_c, 0.34 * nb)
+        # limb crease lines (wrist, elbow, ankle, knee)
+        for sx in (1, -1):
+            ai = arm_info[sx]
+            li = leg_info[sx]
+            for pt, ax, rad, amp in (
+                (ai["W"], (ai["W"] - ai["E"]).normalized(), 0.020, 0.42),
+                (ai["E"], (ai["W"] - ai["E"]).normalized(), 0.026, 0.26),
+                (li["A"], (li["A"] - li["K"]).normalized(), 0.020, 0.38),
+                (li["K"], (li["A"] - li["K"]).normalized(), 0.026, 0.20),
+            ):
+                q = p - pt
+                s = q.dot(ax)
+                if abs(s) < 0.012:
+                    qr = q - ax * s
+                    if qr.length < rad:
+                        k = amp * gauss(s, 0.0028) * gauss(qr.length, rad * 0.85)
+                        if k > 0.01:
+                            c = c.lerp(crease_c, k)
         c = c.lerp(blush_c, min(0.75, m_blush))
         # nostril and mouth-corner shadow tints
-        dark_rose = Vector((0.34, 0.12, 0.10))
-        m_nos = max(gauss((p - nostril_l).length, 0.0022), gauss((p - nostril_r).length, 0.0022))
-        if m_nos > 0.02 and p.z > 0.105:
-            c = c.lerp(dark_rose, 0.55 * m_nos)
+        dark_rose = Vector((0.36, 0.13, 0.11))
+        m_nos = max(gauss((p - nostril_l).length, 0.0021), gauss((p - nostril_r).length, 0.0021))
+        if m_nos > 0.02 and p.z > 0.100:
+            c = c.lerp(dark_rose, 0.58 * m_nos)
         m_mc = max(gauss((p - mcorner_l).length, 0.0025), gauss((p - mcorner_r).length, 0.0025))
         if m_mc > 0.02:
-            c = c.lerp(dark_rose, 0.28 * m_mc)
-        # subtle warm/cool mottling per vertex
+            c = c.lerp(dark_rose, 0.30 * m_mc)
+        # subtle warm/cool mottling (two scales)
         n1 = mnoise.noise(Vector((p.x * 18, p.y * 18, p.z * 18)))
-        c = c.lerp(warm_c, max(0.0, n1) * 0.09)
+        n2 = mnoise.noise(Vector((p.x * 52 + 3.1, p.y * 52, p.z * 52 + 1.7)))
+        c = c.lerp(warm_c, max(0.0, n1) * 0.13)
+        c = c.lerp(cool_c, max(0.0, -n2) * 0.08)
         vcols.append(c)
     cols = np.ones((len(me.loops), 4), dtype=np.float32)
     for li, loop in enumerate(me.loops):
@@ -1254,16 +1477,43 @@ def build_skin_bake_material():
     nt.links.new(vc.outputs["Color"], mix.inputs["Color1"])
     nt.links.new(ramp.outputs["Color"], mix.inputs["Color2"])
     nt.links.new(mix.outputs["Color"], bs.inputs["Base Color"])
+    # soft blotchy skin tone variation (low-frequency mottling)
+    n0 = nt.nodes.new("ShaderNodeTexNoise")
+    n0.inputs["Scale"].default_value = 9.0
+    n0.inputs["Detail"].default_value = 4.0
+    n0.inputs["Roughness"].default_value = 0.55
+    ramp0 = nt.nodes.new("ShaderNodeValToRGB")
+    ramp0.color_ramp.elements[0].position = 0.34
+    ramp0.color_ramp.elements[0].color = (0.93, 0.87, 0.90, 1.0)
+    ramp0.color_ramp.elements[1].position = 0.70
+    ramp0.color_ramp.elements[1].color = (1.04, 0.99, 0.92, 1.0)
+    nt.links.new(n0.outputs["Fac"], ramp0.inputs["Fac"])
+    mix0 = nt.nodes.new("ShaderNodeMixRGB")
+    mix0.blend_type = "MULTIPLY"
+    mix0.inputs["Fac"].default_value = 0.75
+    nt.links.new(mix.outputs["Color"], mix0.inputs["Color1"])
+    nt.links.new(ramp0.outputs["Color"], mix0.inputs["Color2"])
+    nt.links.new(mix0.outputs["Color"], bs.inputs["Base Color"])
     # fine pores bump
     n2 = nt.nodes.new("ShaderNodeTexNoise")
-    n2.inputs["Scale"].default_value = 520.0
-    n2.inputs["Detail"].default_value = 2.0
-    n2.inputs["Roughness"].default_value = 0.5
+    n2.inputs["Scale"].default_value = 420.0
+    n2.inputs["Detail"].default_value = 3.0
+    n2.inputs["Roughness"].default_value = 0.55
     bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.16
-    bump.inputs["Distance"].default_value = 0.00035
+    bump.inputs["Strength"].default_value = 0.22
+    bump.inputs["Distance"].default_value = 0.00038
     nt.links.new(n2.outputs["Fac"], bump.inputs["Height"])
-    nt.links.new(bump.outputs["Normal"], bs.inputs["Normal"])
+    # broad soft wrinkle/crease micro-relief
+    n4 = nt.nodes.new("ShaderNodeTexNoise")
+    n4.inputs["Scale"].default_value = 55.0
+    n4.inputs["Detail"].default_value = 3.0
+    n4.inputs["Roughness"].default_value = 0.5
+    bump4 = nt.nodes.new("ShaderNodeBump")
+    bump4.inputs["Strength"].default_value = 0.10
+    bump4.inputs["Distance"].default_value = 0.0009
+    nt.links.new(n4.outputs["Fac"], bump4.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bump4.inputs["Normal"])
+    nt.links.new(bump4.outputs["Normal"], bs.inputs["Normal"])
     # roughness variation
     n3 = nt.nodes.new("ShaderNodeTexNoise")
     n3.inputs["Scale"].default_value = 70.0
@@ -1285,25 +1535,49 @@ def build_fabric_bake_material():
     nt = mat.node_tree
     bs = nt.nodes["Principled BSDF"]
     tc = nt.nodes.new("ShaderNodeTexCoord")
+    # printed polka dots (slightly irregular so it reads as printed fabric)
     vor = nt.nodes.new("ShaderNodeTexVoronoi")
     vor.voronoi_dimensions = "3D"
     vor.feature = "F1"
-    vor.inputs["Scale"].default_value = 38.0
-    vor.inputs["Randomness"].default_value = 1.0
+    vor.inputs["Scale"].default_value = 52.0
+    vor.inputs["Randomness"].default_value = 0.45
     nt.links.new(tc.outputs["Object"], vor.inputs["Vector"])
     mr = nt.nodes.new("ShaderNodeMapRange")
     mr.interpolation_type = "SMOOTHSTEP"
-    mr.inputs["From Min"].default_value = 0.11
-    mr.inputs["From Max"].default_value = 0.16
+    mr.inputs["From Min"].default_value = 0.095
+    mr.inputs["From Max"].default_value = 0.125
     mr.inputs["To Min"].default_value = 1.0
     mr.inputs["To Max"].default_value = 0.0
     nt.links.new(vor.outputs["Distance"], mr.inputs["Value"])
     ramp = nt.nodes.new("ShaderNodeValToRGB")
     ramp.color_ramp.elements[0].position = 0.0
-    ramp.color_ramp.elements[0].color = (0.28, 0.45, 0.61, 1.0)
+    ramp.color_ramp.elements[0].color = (0.20, 0.37, 0.56, 1.0)
     ramp.color_ramp.elements[1].position = 1.0
-    ramp.color_ramp.elements[1].color = (0.90, 0.81, 0.63, 1.0)
+    ramp.color_ramp.elements[1].color = (0.95, 0.90, 0.75, 1.0)
     nt.links.new(mr.outputs["Result"], ramp.inputs["Fac"])
+    # fine woven check: two crossed subtle stripe sets
+    w1 = nt.nodes.new("ShaderNodeTexWave")
+    w1.wave_type = "BANDS"
+    w1.bands_direction = "X"
+    w1.inputs["Scale"].default_value = 85.0
+    w1.inputs["Distortion"].default_value = 0.4
+    nt.links.new(tc.outputs["Object"], w1.inputs["Vector"])
+    w2 = nt.nodes.new("ShaderNodeTexWave")
+    w2.wave_type = "BANDS"
+    w2.bands_direction = "Y"
+    w2.inputs["Scale"].default_value = 85.0
+    w2.inputs["Distortion"].default_value = 0.4
+    nt.links.new(tc.outputs["Object"], w2.inputs["Vector"])
+    mixw = nt.nodes.new("ShaderNodeMath")
+    mixw.operation = "MULTIPLY"
+    nt.links.new(w1.outputs["Fac"], mixw.inputs[0])
+    nt.links.new(w2.outputs["Fac"], mixw.inputs[1])
+    rampw = nt.nodes.new("ShaderNodeValToRGB")
+    rampw.color_ramp.elements[0].position = 0.10
+    rampw.color_ramp.elements[0].color = (0.90, 0.91, 0.93, 1.0)
+    rampw.color_ramp.elements[1].position = 0.60
+    rampw.color_ramp.elements[1].color = (1.06, 1.04, 1.00, 1.0)
+    nt.links.new(mixw.outputs["Value"], rampw.inputs["Fac"])
     # subtle fiber tint variation
     n1 = nt.nodes.new("ShaderNodeTexNoise")
     n1.inputs["Scale"].default_value = 180.0
@@ -1312,37 +1586,43 @@ def build_fabric_bake_material():
     nt.links.new(tc.outputs["Object"], n1.inputs["Vector"])
     ramp2 = nt.nodes.new("ShaderNodeValToRGB")
     ramp2.color_ramp.elements[0].position = 0.30
-    ramp2.color_ramp.elements[0].color = (0.92, 0.92, 0.93, 1.0)
+    ramp2.color_ramp.elements[0].color = (0.90, 0.91, 0.93, 1.0)
     ramp2.color_ramp.elements[1].position = 0.70
-    ramp2.color_ramp.elements[1].color = (1.05, 1.04, 1.02, 1.0)
+    ramp2.color_ramp.elements[1].color = (1.06, 1.05, 1.03, 1.0)
     nt.links.new(n1.outputs["Fac"], ramp2.inputs["Fac"])
     mix = nt.nodes.new("ShaderNodeMixRGB")
     mix.blend_type = "MULTIPLY"
-    mix.inputs["Fac"].default_value = 0.8
+    mix.inputs["Fac"].default_value = 0.45
     nt.links.new(ramp.outputs["Color"], mix.inputs["Color1"])
-    nt.links.new(ramp2.outputs["Color"], mix.inputs["Color2"])
-    nt.links.new(mix.outputs["Color"], bs.inputs["Base Color"])
+    nt.links.new(rampw.outputs["Color"], mix.inputs["Color2"])
+    mix2 = nt.nodes.new("ShaderNodeMixRGB")
+    mix2.blend_type = "MULTIPLY"
+    mix2.inputs["Fac"].default_value = 0.75
+    nt.links.new(mix.outputs["Color"], mix2.inputs["Color1"])
+    nt.links.new(ramp2.outputs["Color"], mix2.inputs["Color2"])
+    nt.links.new(mix2.outputs["Color"], bs.inputs["Base Color"])
     # coarse folds + fine weave bump
     n2 = nt.nodes.new("ShaderNodeTexNoise")
-    n2.inputs["Scale"].default_value = 28.0
-    n2.inputs["Detail"].default_value = 2.0
+    n2.inputs["Scale"].default_value = 34.0
+    n2.inputs["Detail"].default_value = 3.0
+    n2.inputs["Roughness"].default_value = 0.55
     nt.links.new(tc.outputs["Object"], n2.inputs["Vector"])
     bump1 = nt.nodes.new("ShaderNodeBump")
-    bump1.inputs["Strength"].default_value = 0.22
-    bump1.inputs["Distance"].default_value = 0.0022
+    bump1.inputs["Strength"].default_value = 0.32
+    bump1.inputs["Distance"].default_value = 0.0024
     nt.links.new(n2.outputs["Fac"], bump1.inputs["Height"])
     n3 = nt.nodes.new("ShaderNodeTexNoise")
-    n3.inputs["Scale"].default_value = 460.0
+    n3.inputs["Scale"].default_value = 520.0
     n3.inputs["Detail"].default_value = 2.0
     n3.inputs["Roughness"].default_value = 0.5
     nt.links.new(tc.outputs["Object"], n3.inputs["Vector"])
     bump2 = nt.nodes.new("ShaderNodeBump")
-    bump2.inputs["Strength"].default_value = 0.25
-    bump2.inputs["Distance"].default_value = 0.0004
+    bump2.inputs["Strength"].default_value = 0.30
+    bump2.inputs["Distance"].default_value = 0.00040
     nt.links.new(n3.outputs["Fac"], bump2.inputs["Height"])
     nt.links.new(bump1.outputs["Normal"], bump2.inputs["Normal"])
     nt.links.new(bump2.outputs["Normal"], bs.inputs["Normal"])
-    bs.inputs["Roughness"].default_value = 0.82
+    bs.inputs["Roughness"].default_value = 0.84
     bs.inputs["Metallic"].default_value = 0.0
     return mat
 
@@ -1659,6 +1939,10 @@ for sx in (1, -1):
     assign_weights_per_vertex(cf, rleg_w)
 
 assign_weights_per_vertex(collar_obj, lambda p: {"chest": 0.7, "neck": 0.3})
+for o in seam_objs:
+    if o is not None:
+        assign_weights_per_vertex(o, torso_weights)
+assign_weights_per_vertex(star_obj, torso_weights)
 for o in snap_objs:
     # crotch snaps vs front snaps by y
     cy = sum(v.co.y for v in o.data.vertices) / len(o.data.vertices)
@@ -1692,7 +1976,7 @@ skin_bake_mat = build_skin_bake_material()
 body.data.materials.clear()
 body.data.materials.append(skin_bake_mat)
 smart_unwrap(body, margin=0.012)
-skin_albedo = make_bake_image("Pups_Skin_Albedo", 1024, "sRGB")
+skin_albedo = make_bake_image("Pups_Skin_Albedo", 2048, "sRGB")
 bake_to_image(body, skin_bake_mat, skin_albedo, "DIFFUSE", {"COLOR"})
 skin_albedo.pack()
 skin_normal = make_bake_image("Pups_Skin_Normal", 1024, "Non-Color")
@@ -1707,6 +1991,8 @@ body.data.materials.clear()
 body.data.materials.append(skin_final)
 if "Col" in body.data.color_attributes:
     body.data.color_attributes.remove(body.data.color_attributes["Col"])
+# join nails after bake so they keep their own glossy material
+body = join_objs([body] + nail_objs, "Pups_Body")
 
 # bake onesie fabric textures
 log("baking onesie textures")
@@ -2192,17 +2478,20 @@ log("preparing preview render")
 def enhance_materials():
     b = skin_final.node_tree.nodes["Principled BSDF"]
     if "Subsurface Weight" in b.inputs:
-        b.inputs["Subsurface Weight"].default_value = 0.10
-        b.inputs["Subsurface Radius"].default_value = (1.0, 0.30, 0.16)
-        b.inputs["Subsurface Scale"].default_value = 0.010
+        b.inputs["Subsurface Weight"].default_value = 0.14
+        b.inputs["Subsurface Radius"].default_value = (1.0, 0.34, 0.18)
+        b.inputs["Subsurface Scale"].default_value = 0.012
         b.inputs["Specular IOR Level"].default_value = 0.5
     b = fabric_final.node_tree.nodes["Principled BSDF"]
     if "Sheen Weight" in b.inputs:
-        b.inputs["Sheen Weight"].default_value = 0.25
+        b.inputs["Sheen Weight"].default_value = 0.30
         b.inputs["Sheen Roughness"].default_value = 0.5
     b = mat_eye.node_tree.nodes["Principled BSDF"]
-    b.inputs["Coat Weight"].default_value = 1.0
-    b.inputs["Coat Roughness"].default_value = 0.02
+    b.inputs["Coat Weight"].default_value = 0.08
+    b.inputs["Roughness"].default_value = 0.38
+    b.inputs["Specular IOR Level"].default_value = 0.25
+    b = mat_nail.node_tree.nodes["Principled BSDF"]
+    b.inputs["Roughness"].default_value = 0.24
 
 
 enhance_materials()
@@ -2251,6 +2540,7 @@ def add_area(loc, energy, size, color=(1, 1, 1), target=(0, 0.0, 0.07)):
     d = bpy.data.lights.new("Preview_L", "AREA")
     d.energy = energy
     d.size = size
+    d.shape = "DISK"
     d.color = color
     o = bpy.data.objects.new("Preview_L", d)
     bpy.context.collection.objects.link(o)
@@ -2259,10 +2549,11 @@ def add_area(loc, energy, size, color=(1, 1, 1), target=(0, 0.0, 0.07)):
     return o
 
 
-add_area((-0.50, 0.42, 0.85), 15.0, 0.60, (1.0, 0.90, 0.78), target=(0, 0.02, 0.06))
-add_area((0.72, 0.08, 0.62), 5.0, 0.80, (0.72, 0.84, 1.0), target=(0, 0.02, 0.06))
-add_area((0.05, -0.70, 0.42), 4.0, 0.55, (1.0, 0.95, 0.88), target=(0, -0.05, 0.05))
-add_area((0.0, 0.60, 0.30), 8.0, 0.45, (0.78, 0.88, 1.0), target=(0, 0.16, 0.08))
+add_area((-0.50, 0.44, 0.86), 17.0, 0.62, (1.0, 0.91, 0.80), target=(0, 0.02, 0.06))
+add_area((0.74, 0.06, 0.60), 5.5, 0.80, (0.72, 0.84, 1.0), target=(0, 0.02, 0.06))
+add_area((0.08, -0.72, 0.44), 4.5, 0.55, (1.0, 0.95, 0.88), target=(0, -0.05, 0.05))
+add_area((0.0, 0.62, 0.30), 9.0, 0.42, (0.82, 0.90, 1.0), target=(0, 0.16, 0.08))
+add_area((-0.28, -0.04, 0.52), 3.0, 0.25, (1.0, 0.94, 0.86), target=(0, 0.17, 0.09))
 
 cam_data = bpy.data.cameras.new("Preview_Cam")
 cam = bpy.data.objects.new("Preview_Cam", cam_data)
@@ -2302,7 +2593,7 @@ scene.render.image_settings.file_format = "PNG"
 scene.render.film_transparent = False
 scene.view_settings.view_transform = "AgX"
 scene.view_settings.look = "AgX - Medium High Contrast"
-scene.view_settings.exposure = 0.0
+scene.view_settings.exposure = -0.35
 
 # full body preview
 set_cam((0.16, 0.34, 0.82), (0.0, -0.005, 0.055), lens=58, fstop=8.0)
@@ -2311,8 +2602,8 @@ log("rendering preview", PREVIEW_PATH)
 bpy.ops.render.render(write_still=True)
 
 # face portrait
-head_center = Vector((0.0, 0.188, 0.100))
-set_cam((0.035, 0.085, 0.41), head_center, lens=95, fstop=4.0)
+head_center = Vector((0.0, 0.184, 0.098))
+set_cam((0.018, 0.060, 0.418), head_center, lens=95, fstop=5.6)
 scene.render.filepath = FACE_PATH
 log("rendering face", FACE_PATH)
 bpy.ops.render.render(write_still=True)

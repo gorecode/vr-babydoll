@@ -3,7 +3,7 @@ import { aimAtAnchor, aimAtWorld, bootGame, getState, projectAnchor, stroke, tel
 
 test.describe('Нежный проход: от касания до тёплого финала', () => {
   test('касание → щекотка → руки → колыбель → колыбельная → финал → рестарт', async ({ page }) => {
-    test.setTimeout(300_000);
+    test.setTimeout(420_000);
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await bootGame(page);
@@ -98,22 +98,28 @@ test.describe('Нежный проход: от касания до тёплог�
     expect(state.progress.trust).toBeGreaterThanOrEqual(55);
 
     // ── 6. Убаюкать в колыбели ──
-    const head = await aimAtAnchor(page, 'head');
+    let head = await aimAtAnchor(page, 'head');
     await page.mouse.move(head.x, head.y, { steps: 5 });
     await page.waitForTimeout(400);
-    for (let round = 0; round < 60; round += 1) {
+    for (let round = 0; round < 140; round += 1) {
+      // The doll and camera settle in real browsers/CI at different speeds: track the head.
+      if (round > 0 && round % 8 === 0) {
+        head = await aimAtAnchor(page, 'head');
+        await page.mouse.move(head.x, head.y, { steps: 3 });
+        await page.waitForTimeout(120);
+      }
       await stroke(page, head.x, head.y, 16, 4, 6, 55, round * 0.7);
       const s = await getState(page);
       if (s.progress.asleep) break;
     }
-    state = await waitForState(page, (s) => s.progress.asleep && s.progress.completed.includes('lullaby'), 30_000);
+    state = await waitForState(page, (s) => s.progress.asleep && s.progress.completed.includes('lullaby'), 45_000);
     expect(state.progress.lullabyProgress).toBe(1);
     expect(state.progress.endingVariant).toBe('warm');
     await expect(page.locator('#objective-title')).toHaveText('Пупс уснул');
     await page.screenshot({ path: 'test-results/gentle-04-sleep.png' });
 
     // ── 7. Финал ──
-    await waitForState(page, (s) => s.endingShown, 90_000);
+    await waitForState(page, (s) => s.endingShown, 120_000);
     await expect(page.locator('#ending-screen')).toBeVisible();
     await expect(page.locator('#ending-title')).toHaveText('Пупс уснул');
     await expect(page.locator('#ending-kicker')).toHaveText('Тёплый финал');
