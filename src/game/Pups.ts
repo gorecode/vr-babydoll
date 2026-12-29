@@ -554,10 +554,9 @@ export class Pups {
       this.clearPose();
       this.desiredRootPos.copy(CRADLE_POSITION);
       this.desiredRootQuat.setFromEuler(this._e1.set(0, CRADLE.yaw, 0, 'YXZ'));
-      if (this.root.position.distanceTo(CRADLE_POSITION) > 0.75) {
-        this.root.position.copy(CRADLE_POSITION);
-        this.root.quaternion.copy(this.desiredRootQuat);
-      }
+      this.root.position.copy(CRADLE_POSITION);
+      this.root.quaternion.copy(this.desiredRootQuat);
+      this.root.updateMatrixWorld(true);
       this.callbacks?.onBodyRelease(true, 0);
       return;
     }
@@ -795,10 +794,10 @@ export class Pups {
         this.clearPose();
         this.desiredRootPos.copy(CRADLE_POSITION);
         this.desiredRootQuat.setFromEuler(this._e1.set(0, CRADLE.yaw, 0, 'YXZ'));
-        if (this.root.position.distanceTo(CRADLE_POSITION) > 0.75) {
-          this.root.position.copy(CRADLE_POSITION);
-          this.root.quaternion.copy(this.desiredRootQuat);
-        }
+        // Settle into the mattress immediately so head/limb anchors are stable for lullaby strokes.
+        this.root.position.copy(CRADLE_POSITION);
+        this.root.quaternion.copy(this.desiredRootQuat);
+        this.root.updateMatrixWorld(true);
         this.callbacks?.onBodyRelease(true, 0);
         return;
       }
