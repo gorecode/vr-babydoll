@@ -10,6 +10,7 @@ import {
   DoubleSide,
   Group,
   HemisphereLight,
+  Intersection,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -195,6 +196,9 @@ export class Basement {
   private dust: Points | null = null;
   private dustBase: Float32Array | null = null;
   private dustSpeeds: Float32Array | null = null;
+  private dustPos: BufferAttribute | null = null;
+  private readonly pickableNoteMeshes: Mesh[] = [];
+  private readonly noteHits: Intersection<Object3D>[] = [];
   private cradleHighlight: Mesh | null = null;
   private cradleHighlightMat: MeshBasicMaterial | null = null;
   private cradleHighlightVisible = false;
@@ -514,6 +518,7 @@ export class Basement {
     });
     this.dust = new Points(geo, mat);
     this.dust.frustumCulled = false;
+    this.dustPos = geo.getAttribute('position') as BufferAttribute;
     this.root.add(this.dust);
   }
 
@@ -585,6 +590,14 @@ export class Basement {
 
       this.notes.push({ id, mesh, glow, collected: false });
     }
+    this.syncPickableNotes();
+  }
+
+  private syncPickableNotes(): void {
+    this.pickableNoteMeshes.length = 0;
+    for (const note of this.notes) {
+      if (!note.collected && note.mesh.visible) this.pickableNoteMeshes.push(note.mesh);
+    }
   }
 
   getNoteById(id: string): NoteMarker | null {
@@ -597,6 +610,7 @@ export class Basement {
     note.collected = true;
     note.mesh.visible = false;
     note.glow.visible = false;
+    this.syncPickableNotes();
   }
 
   restoreNotes(): void {
@@ -605,14 +619,20 @@ export class Basement {
       note.mesh.visible = true;
       note.glow.visible = true;
     }
+    this.syncPickableNotes();
   }
 
   pickNote(raycaster: Raycaster): NoteMarker | null {
-    const meshes = this.notes.filter((n) => !n.collected).map((n) => n.mesh);
-    const hits = raycaster.intersectObjects(meshes, false);
-    if (hits.length === 0) return null;
-    const id = hits[0].object.userData.noteId as string | undefined;
-    return id ? this.getNoteById(id) : null;
+    if (this.pickableNoteMeshes.length === 0) return null;
+    this.noteHits.length = 0;
+    raycaster.intersectObjects(this.pickableNoteMeshes, false, this.noteHits);
+    if (this.noteHits.length === 0) return null;
+    const id = this.noteHits[0].object.userData.noteId as string | undefined;
+    if (!id) return null;
+    for (const note of this.notes) {
+      if (note.id === id) return note;
+    }
+    return null;
   }
 
   get hasLampNode(): boolean {
@@ -644,6 +664,10 @@ export class Basement {
 
   setCradleHighlight(visible: boolean): void {
     this.cradleHighlightVisible = visible;
+  }
+
+  get lampValue(): number {
+    return this.lampLevel;
   }
 
   setShadowsEnabled(enabled: boolean): void {
@@ -698,8 +722,8 @@ export class Basement {
     }
     if (this.cradleHighlight) this.cradleHighlight.visible = this.cradleHighlightVisible;
 
-    if (this.dust) {
-      const pos = this.dust.geometry.getAttribute('position') as BufferAttribute;
+    if (this.dust && this.dust.visible && this.dustPos) {
+      const pos = this.dustPos;
       const arr = pos.array as Float32Array;
       const base = this.dustBase!;
       const speeds = this.dustSpeeds!;
@@ -727,7 +751,7 @@ export class Basement {
 
     for (let i = 0; i < this.notes.length; i += 1) {
       const note = this.notes[i];
-      if (note.collected) continue;
+      if (note.collected || !note.glow.visible) continue;
       const pulse = 0.34 + 0.14 * Math.sin(elapsed * 2.4 + i * 1.7);
       (note.glow.material as SpriteMaterial).opacity = pulse;
       const s = 0.38 + 0.04 * Math.sin(elapsed * 2.0 + i);
