@@ -1,5 +1,5 @@
 import { CDPSession, expect, Page, test } from '@playwright/test';
-import { aimAtWorld, bootGame, getState, teleport, waitForState } from './helpers';
+import { aimAtWorld, bootGame, finishNightShift, getState, teleport, waitForState } from './helpers';
 
 async function bootTouch(page: Page): Promise<void> {
   await page.goto('/?quality=low&touch=1&autostart=1', { waitUntil: 'domcontentloaded' });
@@ -108,13 +108,17 @@ test.describe('Итерация 9: исправления по ревью Фан
       expect(state.exitShown).toBe(false);
       expect(state.photoMode).toBe(true);
 
-      // Leave photo mode; a normal tap on the door now exits.
+      // Leave photo mode; a normal tap on the door now starts chapter II (not the old exit screen).
       await page.locator('#btn-photo').tap();
       await waitForState(page, (s) => s.photoMode === false, 15_000);
       door = await doorPoint(page);
       await touchTap(cdp, door.x, door.y);
-      await waitForState(page, (s) => s.exitShown === true && s.hud.exitOpen === true, 20_000);
-      await expect(page.locator('#exit-screen')).toBeVisible();
+      await waitForState(
+        page,
+        (s) => s.nightShift?.active === true && s.nightShift.stage === 'intro' && s.exitShown === false && s.hud.exitOpen === false,
+        20_000,
+      );
+      await expect(page.locator('#exit-screen')).toBeHidden();
       expect(errors).toEqual([]);
     });
 
@@ -368,6 +372,8 @@ test.describe('Итерация 9: исправления по ревью Фан
     });
     await waitForState(page, (s) => s.epilogue && s.nearExitDoor, 20_000);
     await page.keyboard.press('KeyE');
+    await waitForState(page, (s) => s.nightShift?.active === true && s.exitShown === false, 20_000);
+    await finishNightShift(page, 'warm');
     await waitForState(page, (s) => s.exitShown && s.hud.exitOpen, 20_000);
     await expect(page.locator('#exit-afterword')).toContainText('укрыл');
     expect(errors).toEqual([]);
