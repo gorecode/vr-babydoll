@@ -459,7 +459,7 @@ def loft_ring_mesh(name, ring_specs, mat=None, segments=28, cap_start=True, cap_
 # ----------------------------------------------------------------------------
 FINGER_DEFS = {
     "index": {
-        "base": Vector((0.0310, 0.0015, 0.095)),
+        "base": Vector((0.0295, 0.0015, 0.095)),
         "lengths": (0.040, 0.025, 0.020),
         "radii": (0.0095, 0.0085, 0.0076, 0.0062),
         "rest_deg": (8, 12, 8),
@@ -480,7 +480,7 @@ FINGER_DEFS = {
         "spread_deg": -3.8,
     },
     "pinky": {
-        "base": Vector((-0.0355, 0.0005, 0.086)),
+        "base": Vector((-0.0330, 0.0005, 0.086)),
         "lengths": (0.032, 0.020, 0.018),
         "radii": (0.0084, 0.0075, 0.0067, 0.0055),
         "rest_deg": (12, 16, 10),
@@ -490,8 +490,8 @@ FINGER_DEFS = {
 THUMB_POINTS = [
     Vector((0.025, -0.006, 0.025)),
     Vector((0.044, -0.013, 0.058)),
-    Vector((0.056, -0.021, 0.087)),
-    Vector((0.060, -0.028, 0.113)),
+    Vector((0.054, -0.020, 0.083)),
+    Vector((0.059, -0.026, 0.106)),
 ]
 THUMB_RADII = (0.0145, 0.0125, 0.0110, 0.0088)
 THUMB_REST_DEG = (0, 0, 0)  # baked into explicit points
@@ -572,8 +572,8 @@ def build_hand(side):
     parts = []
 
     # palm main body (ellipsoid + knuckle ridge)
-    parts.append(uv_sphere("palm", (0.0, 0.0, 0.050), (0.041, 0.0145, 0.048), mat_skin, 24, 18))
-    parts.append(uv_sphere("knuckle_ridge", (0.0, 0.0025, 0.082), (0.036, 0.0125, 0.020), mat_skin, 24, 16))
+    parts.append(uv_sphere("palm", (0.0, 0.0, 0.050), (0.042, 0.0155, 0.050), mat_skin, 24, 18))
+    parts.append(uv_sphere("knuckle_ridge", (0.0, 0.0025, 0.082), (0.041, 0.0135, 0.024), mat_skin, 24, 16))
     # wrist: smooth taper from palm into the cuff so no bulb/tube seam shows
     parts.append(uv_sphere("wrist", (0.0, 0.0, 0.004), (0.0300, 0.0190, 0.0300), mat_skin, 20, 14))
     parts.append(uv_sphere("wrist_bridge", (0.0, 0.0, 0.018), (0.0325, 0.0165, 0.0270), mat_skin, 20, 14))
@@ -632,7 +632,7 @@ def build_hand(side):
 
     sm = skin_raw.modifiers.new("Smooth", "SMOOTH")
     sm.factor = 0.45
-    sm.iterations = 1
+    sm.iterations = 3
     apply_mod(skin_raw, sm)
 
     # decimate to a game-friendly triangle budget (both hands < ~40k tris)
@@ -748,6 +748,16 @@ def build_hand(side):
                 w *= 0.55
             if w > 0:
                 wl.append((bn, w))
+        # Blend across the knuckle line, rather than letting the nearest
+        # phalanx pull a whole strip of palm along when closing the fist.
+        if cid not in ("hand", "forearm") and bname.endswith("_01" + suffix):
+            axis = (b - a).normalized()
+            t = max(0.0, min(1.0, 0.5 + (p - a).dot(axis) / 0.034))
+            palm = 1.0 - t * t * (3 - 2 * t)
+            wl = [(bn, w) for bn, w in wl if bn != "hand" + suffix]
+            total = sum(w for _, w in wl)
+            wl = [(bn, w * (1 - palm)) for bn, w in wl]
+            wl.append(("hand" + suffix, total * palm))
         wl.sort(key=lambda x: -x[1])
         wl = wl[:4]
         tot = sum(w for _, w in wl)
@@ -756,10 +766,12 @@ def build_hand(side):
             tot = 1.0
         weight_lists.append([(bn, w / tot) for bn, w in wl])
 
+    # Keep the wrist skin with the palm when extending the desktop sleeve.
     for vi, wl in enumerate(weight_lists):
         for bn, w in wl:
             if w > 1e-4:
-                groups[bn].add([vi], w, "REPLACE")
+                group = "hand" + suffix if bn == "forearm" + suffix else bn
+                groups[group].add([vi], w, "ADD")
 
     # ---- nails ----
     nail_parts = []
@@ -808,7 +820,7 @@ def build_hand(side):
                 dy = rel.dot(ydir)
                 if dy > max_dy:
                     max_dy = dy
-        center = base_c + ydir * (max_dy - 0.0001)
+        center = base_c + ydir * (min(max_dy, rad_at + 0.0007) - 0.00065)
         # build an ellipsoid oriented along (xdir, ydir, zdir) in contract space
         bm = bmesh.new()
         bmesh.ops.create_uvsphere(bm, u_segments=16, v_segments=10, radius=1.0)
@@ -903,9 +915,14 @@ def build_hand(side):
     )
     sleeve_parts.append(inner)
     sleeve = join_objs(sleeve_parts, f"Hand_{side}_Sleeve")
-    # weights: all sleeve verts -> forearm bone
+    # The cuff stays on the wrist. Blend down the sleeve to the elbow
+    # so a desktop reach can extend the jacket without stretching the hand.
     fg = sleeve.vertex_groups.new(name=f"forearm{suffix}")
-    fg.add(list(range(len(sleeve.data.vertices))), 1.0, "REPLACE")
+    hg = sleeve.vertex_groups.new(name=f"hand{suffix}")
+    for v in sleeve.data.vertices:
+        t = min(1.0, max(0.0, (v.co.y - 0.057) / 0.153))
+        fg.add([v.index], t, "REPLACE")
+        hg.add([v.index], 1 - t, "REPLACE")
 
     # ---- join skin + nails + sleeve ----
     final_mesh = join_objs([skin_raw, nails, sleeve], f"Hand_{side}_Mesh")
