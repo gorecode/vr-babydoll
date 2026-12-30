@@ -28,12 +28,11 @@
       <!-- ───── Loading / title ───── -->
       <section id="title-screen" class="overlay hidden" aria-labelledby="title-heading">
         <div class="title-panel">
-          <div class="title-kicker reveal">интерактивная VR-сцена · 2026</div>
+          <div class="title-kicker reveal">Заброшенный подвал</div>
           <h1 id="title-heading" class="title-word reveal">ПУПС</h1>
-          <div class="title-tagline reveal">reborn doll · vr</div>
           <p class="title-lead reveal">
-            В заброшенном подвале кто-то оставил его одного.<br />
-            Подойди. Возьми на руки. Вспомни, что значит быть нужным.
+            Кто-то оставил его здесь одного.<br />
+            Возьми Пупса на руки и помоги ему уснуть.
           </p>
           <div class="title-actions reveal">
             <button id="btn-start" class="btn btn-primary" type="button">
@@ -47,18 +46,14 @@
             <button id="btn-help-title" class="btn btn-text" type="button">Как играть</button>
           </div>
           <div class="title-meta reveal">
-            <span>Three.js · WebXR · Blender</span>
-            <span class="dot">·</span>
-            <span class="title-meta-desktop">Клавиатура и мышь или VR-гарнитура</span>
+            <span class="title-meta-desktop">Клавиатура и мышь</span>
             <span class="title-meta-touch touch-only">Джойстик, касания и кнопка «Рука»</span>
           </div>
-          <p class="title-note reveal">
-            Пупс — одетая кукла-младенец (reborn doll). Взаимодействие несексуальное: забота, игра и физика
-            тряпичной куклы. Без наготы, крови и жестокости.
-          </p>
         </div>
         <div class="title-scrim" aria-hidden="true"></div>
       </section>
+
+      <div id="vr-error" role="alert"></div>
 
       <!-- ───── HUD ───── -->
       <section id="hud" class="hidden" aria-label="Игровой интерфейс">
@@ -144,16 +139,16 @@
                 Рука: гладить
               </button>
               <button id="btn-photo" class="icon-btn" type="button" aria-label="Фоторежим" aria-pressed="false" title="Фоторежим (P)">
-                <span id="photo-icon" aria-hidden="true">◉</span>
+                <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/></svg>
               </button>
               <button id="btn-sound" class="icon-btn" type="button" aria-label="Включить или выключить звук" title="Звук (M)">
-                <span id="sound-icon">♪</span>
+                <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path class="sound-waves" d="M16 8q4 4 0 8M19 5q7 7 0 14"/><path class="sound-cross" d="m16 10 5 5m0-5-5 5"/></svg>
               </button>
               <button id="btn-quality" class="icon-btn" type="button" aria-label="Переключить качество графики" title="Качество графики (G)">
                 <span id="quality-icon">HQ</span>
               </button>
               <button id="btn-menu" class="icon-btn" type="button" aria-label="Меню и помощь" title="Меню (Esc)">
-                <span>☰</span>
+                <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
               </button>
             </div>
           </div>
@@ -166,7 +161,7 @@
             <span><kbd>WASD</kbd> идти</span>
             <span><kbd>ПКМ</kbd> осмотреться</span>
             <span><kbd>ЛКМ</kbd> взять / согнуть</span>
-            <span><kbd>E</kbd> записка / радио / рисунок / укрыть</span>
+            <span><kbd>E</kbd> действие</span>
             <span><kbd>R</kbd> сбросить позу</span>
             <span><kbd>P</kbd> фото</span>
           </div>
@@ -286,9 +281,9 @@
                   Наведите контроллер или кисть (hand-tracking) на Пупса и сожмите <kbd>Trigger</kbd> / щипок.
                 </li>
                 <li>Двигайте рукой: торс поднимает и качает Пупса, конечности сгибаются по IK, голова наклоняется.</li>
-                <li>Поглаживание пальцами по животу, щёчкам и голове щекочет и убаюкивает.</li>
+                <li>Проведи лучом или пальцем по животу без нажатия, чтобы пощекотать. В колыбели поглаживание убаюкивает.</li>
                 <li>Отпустите <kbd>Trigger</kbd> над колыбелью, чтобы уложить Пупса.</li>
-                <li>Стик контроллера — плавное перемещение по комнате.</li>
+                <li>Стик контроллера — плавное перемещение по комнате. Качни правый стик в сторону для поворота на 30°.</li>
               </ul>
               <h3>Маленькая история</h3>
               <p class="help-story">
