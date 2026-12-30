@@ -1,4 +1,4 @@
-import { Camera, CanvasTexture, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace, Vector3 } from 'three';
+import { Camera, CanvasTexture, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, Raycaster, SRGBColorSpace, Vector3 } from 'three';
 import {
   DRAWING,
   DrawingDef,
@@ -9,7 +9,7 @@ import {
   RADIO,
   RadioDef,
 } from '../game/logic';
-import { CRADLE_POSITION } from '../game/world';
+import { CRADLE_POSITION, ROOM, TABLE } from '../game/world';
 
 const hints: Record<ObjectiveId, string> = {
   touch: 'Задержи луч или палец на Пупсе',
@@ -22,6 +22,8 @@ const hints: Record<ObjectiveId, string> = {
 const PANEL_WIDTH = 960;
 const PANEL_HEIGHT = 1024;
 const CLOSE_CAPTION = 'ТРИГГЕР ИЛИ ЩИПОК   ·   ЗАКРЫТЬ';
+const PANEL_WIDTH_M = 0.78;
+const PANEL_MARGIN_M = 0.08;
 
 export interface XrPanelDocument {
   kind: 'note' | 'drawing' | 'radio';
@@ -41,6 +43,9 @@ export class XrPanel {
   private readonly viewer = new Vector3();
   private readonly drawingCanvas = document.createElement('canvas');
   private drawingPainted = false;
+  private panelHeightM = (PANEL_WIDTH_M * 240) / PANEL_WIDTH;
+  private readonly placementRay = new Raycaster();
+  private readonly occluderProvider: () => Object3D | null;
   private key = '';
   note: NoteDef | null = null;
   drawing: DrawingDef | null = null;
@@ -48,7 +53,8 @@ export class XrPanel {
   /** The currently shown material, if the panel is reading a note/drawing/transcript. */
   activeDocument: XrPanelDocument | null = null;
 
-  constructor() {
+  constructor(occluderProvider: () => Object3D | null = () => null) {
+    this.occluderProvider = occluderProvider;
     this.canvas.width = PANEL_WIDTH;
     this.canvas.height = PANEL_HEIGHT;
     this.texture.colorSpace = SRGBColorSpace;
@@ -64,16 +70,19 @@ export class XrPanel {
   openNote(note: NoteDef): void {
     this.close();
     this.note = note;
+    this.key = '';
   }
 
   openDrawing(drawing: DrawingDef = DRAWING): void {
     this.close();
     this.drawing = drawing;
+    this.key = '';
   }
 
   openRadio(radio: RadioDef = RADIO): void {
     this.close();
     this.radio = radio;
+    this.key = '';
   }
 
   close(): void {
@@ -81,6 +90,7 @@ export class XrPanel {
     this.drawing = null;
     this.radio = null;
     this.activeDocument = null;
+    this.key = '';
   }
 
   private currentDocument(): XrPanelDocument | null {
@@ -112,9 +122,8 @@ export class XrPanel {
       if (doc) {
         this.activeDocument = doc;
         this.paintDocument(doc);
-        // Place once, then let the player lean in and read without chasing the text.
-        camera.getWorldDirection(this.mesh.position).multiplyScalar(1.15).add(this.viewer);
-        this.mesh.lookAt(this.viewer);
+        // Place once in a clear, comfortable spot in front of the viewer's gaze.
+        this.placeDocument(camera);
       } else {
         this.activeDocument = null;
         const title = state.asleep ? 'Пупс уснул' : state.objective.title;
@@ -136,7 +145,152 @@ export class XrPanel {
   private setPanelHeight(height: number): void {
     this.texture.repeat.y = height / PANEL_HEIGHT;
     this.texture.offset.y = 1 - this.texture.repeat.y;
-    this.mesh.scale.set(0.86, (0.86 * height) / PANEL_WIDTH, 1);
+    this.panelHeightM = (PANEL_WIDTH_M * height) / PANEL_WIDTH;
+    this.mesh.scale.set(PANEL_WIDTH_M, this.panelHeightM, 1);
+  }
+
+  /**
+   * Place a document along the viewer's horizontal gaze at a readable height:
+   * above the tabletop, inside the room bounds, within the view frustum and
+   * unoccluded by static room geometry. Nearby distances/offsets are tried
+   * before falling back to a room-clamped position.
+   */
+  private placeDocument(camera: Camera): void {
+    camera.updateMatrixWorld(true);
+    const forward = new Vector3();
+    camera.getWorldDirection(forward);
+    forward.y = 0;
+    if (forward.lengthSq() < 1e-5) forward.set(0, 0, -1);
+    forward.normalize();
+    const upWorld = new Vector3(0, 1, 0);
+    const halfW = PANEL_WIDTH_M / 2;
+    const halfH = this.panelHeightM / 2;
+    const minY = Math.max(0.2, TABLE.topY + halfH + 0.08);
+    const maxY = Math.max(minY, ROOM.ceiling - halfH - 0.1);
+    const baseY = Math.min(maxY, Math.max(minY, this.viewer.y - 0.08));
+    const occluder = this.occluderProvider();
+    if (occluder) occluder.updateMatrixWorld(true);
+    const center = new Vector3();
+    const normal = new Vector3();
+    const rightAxis = new Vector3();
+    const upAxis = new Vector3();
+    let fallbackRoom: Vector3 | null = null;
+    let fallbackView: Vector3 | null = null;
+    const distances = [1.15, 1.0, 1.3, 0.85, 1.45, 0.72, 0.65, 1.6, 0.58];
+    const verticalOffsets = [0, -0.12, -0.24, -0.36, -0.48, 0.12, 0.24, 0.36];
+    for (const distance of distances) {
+      for (const dy of verticalOffsets) {
+        const y = Math.min(maxY, Math.max(minY, baseY + dy));
+        center.set(this.viewer.x + forward.x * distance, y, this.viewer.z + forward.z * distance);
+        normal.copy(this.viewer).sub(center);
+        if (normal.lengthSq() < 1e-6) continue;
+        normal.normalize();
+        rightAxis.crossVectors(upWorld, normal);
+        if (rightAxis.lengthSq() < 1e-6) rightAxis.set(1, 0, 0);
+        rightAxis.normalize();
+        upAxis.crossVectors(normal, rightAxis).normalize();
+        if (!this.fitsInRoom(center, rightAxis, upAxis, halfW, halfH)) continue;
+        if (!fallbackRoom) fallbackRoom = center.clone();
+        if (!this.fitsInView(camera, center, rightAxis, upAxis, halfW, halfH)) continue;
+        if (!fallbackView) fallbackView = center.clone();
+        if (!this.isOccluded(this.viewer, center, rightAxis, upAxis, halfW, halfH, occluder)) {
+          this.mesh.position.copy(center);
+          this.mesh.lookAt(this.viewer);
+          return;
+        }
+      }
+    }
+    const fallback = fallbackView ?? fallbackRoom;
+    if (fallback) {
+      this.mesh.position.copy(fallback);
+    } else {
+      this.mesh.position.set(this.viewer.x + forward.x * 0.6, baseY, this.viewer.z + forward.z * 0.6);
+      this.mesh.position.x = Math.min(
+        ROOM.maxX - halfW - PANEL_MARGIN_M,
+        Math.max(ROOM.minX + halfW + PANEL_MARGIN_M, this.mesh.position.x),
+      );
+      this.mesh.position.z = Math.min(
+        ROOM.maxZ - halfW - PANEL_MARGIN_M,
+        Math.max(ROOM.minZ + halfW + PANEL_MARGIN_M, this.mesh.position.z),
+      );
+    }
+    this.mesh.lookAt(this.viewer);
+  }
+
+  private fitsInRoom(center: Vector3, right: Vector3, up: Vector3, halfW: number, halfH: number): boolean {
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        const x = center.x + right.x * sx * halfW * 1.04 + up.x * sy * halfH * 1.04;
+        const y = center.y + right.y * sx * halfW * 1.04 + up.y * sy * halfH * 1.04;
+        const z = center.z + right.z * sx * halfW * 1.04 + up.z * sy * halfH * 1.04;
+        if (
+          x < ROOM.minX + PANEL_MARGIN_M ||
+          x > ROOM.maxX - PANEL_MARGIN_M ||
+          z < ROOM.minZ + PANEL_MARGIN_M ||
+          z > ROOM.maxZ - PANEL_MARGIN_M ||
+          y < 0.12 ||
+          y > ROOM.ceiling - PANEL_MARGIN_M
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private fitsInView(
+    camera: Camera,
+    center: Vector3,
+    right: Vector3,
+    up: Vector3,
+    halfW: number,
+    halfH: number,
+  ): boolean {
+    const probe = new Vector3();
+    // Check the readable content area (title, text, caption) with a small margin.
+    for (const fx of [-0.85, 0, 0.85]) {
+      for (const fy of [-0.85, 0, 0.85]) {
+        probe.copy(center).addScaledVector(right, fx * halfW).addScaledVector(up, fy * halfH);
+        const ndc = probe.project(camera);
+        if (ndc.z < -1 || ndc.z > 1 || Math.abs(ndc.x) > 0.97 || Math.abs(ndc.y) > 0.97) return false;
+      }
+    }
+    return true;
+  }
+
+  private isOccluded(
+    viewer: Vector3,
+    center: Vector3,
+    right: Vector3,
+    up: Vector3,
+    halfW: number,
+    halfH: number,
+    occluder: Object3D | null,
+  ): boolean {
+    if (!occluder) return false;
+    const probe = new Vector3();
+    const delta = new Vector3();
+    for (const fx of [-0.62, 0, 0.62]) {
+      for (const fy of [-0.62, 0, 0.62]) {
+        probe.copy(center).addScaledVector(right, fx * halfW).addScaledVector(up, fy * halfH);
+        delta.copy(probe).sub(viewer);
+        const distance = delta.length();
+        if (distance < 0.05) return true;
+        this.placementRay.set(viewer, delta.multiplyScalar(1 / distance));
+        this.placementRay.near = 0.01;
+        this.placementRay.far = Math.max(0.01, distance - 0.05);
+        const hits = this.placementRay.intersectObject(occluder, true);
+        for (const hit of hits) {
+          const mesh = hit.object as Mesh;
+          if (!mesh.isMesh || !mesh.visible) continue;
+          const material = mesh.material;
+          const materials = Array.isArray(material) ? material : [material];
+          if (materials.every((mat) => mat && mat.transparent && mat.opacity < 0.35)) continue;
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private beginCanvas(height: number): CanvasRenderingContext2D | null {
