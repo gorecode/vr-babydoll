@@ -172,6 +172,44 @@
         <div id="night-inventory" class="night-inventory hidden" aria-live="polite"></div>
         <div id="night-actions" class="night-actions" role="group" aria-label="Действия ночной смены"></div>
 
+        <!-- ───── Chapter III: peephole chapter overlays ───── -->
+        <div id="peephole-view" class="peephole-view hidden" aria-hidden="true">
+          <div class="peephole-frame">
+            <canvas id="peephole-feed" width="640" height="480" aria-label="Камера домофона: площадка перед дверью"></canvas>
+            <div class="peephole-scanlines" aria-hidden="true"></div>
+            <div class="peephole-osd peephole-osd-top">
+              <span id="peephole-date">32 МАЯ</span>
+              <span class="peephole-rec">● ДОМОФОН 14</span>
+            </div>
+            <div id="peephole-announcement" class="peephole-announcement">НЕ ОТКРЫВАЙТЕ СЕБЕ. САМИ ОТКРОЮТ</div>
+          </div>
+        </div>
+        <div id="peephole-mirror" class="peephole-mirror hidden" aria-hidden="true">
+          <div class="peephole-mirror-frame">
+            <canvas id="peephole-mirror-canvas" width="320" height="240" aria-label="Зеркальце: вид за спиной"></canvas>
+          </div>
+          <div class="peephole-mirror-label">ЗЕРКАЛЬЦЕ</div>
+        </div>
+        <div id="peephole-grab" class="peephole-grab hidden" aria-hidden="true">
+          <div class="peephole-grab-sleeve"></div>
+          <div class="peephole-grab-cuff"></div>
+        </div>
+        <div id="peephole-photo" class="peephole-photo hidden" aria-hidden="true">
+          <div class="peephole-photo-card">
+            <canvas id="peephole-photo-canvas" width="360" height="480" aria-label="Фото 3×4 на пропуск"></canvas>
+            <div id="peephole-photo-stamp" class="peephole-photo-stamp">ЛИЧНОСТЬ СОВПАЛА</div>
+          </div>
+        </div>
+        <div id="peephole-reverse" class="peephole-reverse hidden" aria-hidden="true">
+          <div class="peephole-reverse-card">
+            <canvas id="peephole-reverse-canvas" width="640" height="480" aria-label="Вид с обратной стороны двери: площадка и подвал"></canvas>
+            <div id="peephole-exit-check" class="peephole-exit-check hidden" role="status">
+              <div class="peephole-exit-kicker">Чек · выход</div>
+              <p>DeepSeek. Выход выполнен. Вышел 1 из 1. В подвале осталось 1 из 1.</p>
+            </div>
+          </div>
+        </div>
+
         <div class="hud-bottom">
           <div class="controls-ribbon" id="controls-ribbon">
             <span><kbd>WASD</kbd> идти</span>
@@ -331,7 +369,10 @@
             кнопка справа или <kbd>Trigger</kbd>/щипок в VR) и не спорь с тем, кто считает руки. Экран чека закрывается
             <kbd>E</kbd>, кнопкой или триггером. В главе II фоторежим скрывает интерфейс и руки игрока, но останавливает
             прохождение и перемещение — смотреть можно, идти и действовать нельзя. В VR итог и рестарт показываются в мире;
-            после финала на обычном экране доступен только рестарт.
+            после финала на обычном экране доступен только рестарт. В главе III после четвёртого стука открой глазок
+            («Посмотреть»), затем дойди до магнитофона и запиши свой стук: зеркальце переключается <kbd>E</kbd> или кнопкой
+            и замораживает двойника, но с поднятым зеркальцем магнитофон недоступен. При поимке откатывается только текущий
+            отрезок, записанный ритм сохраняется, после двух неудач появляется подсказка.
           </p>
           <p class="content-note">
             Пупс — винилово-силиконовая кукла-младенец (reborn doll) в боди. Всё взаимодействие несексуальное и

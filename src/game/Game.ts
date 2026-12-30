@@ -58,6 +58,8 @@ import {
 import { Pups, PupsAnchor } from './Pups';
 import { NightShift, NightShiftEvent, NightShiftSummary, NightTarget, NIGHT_RECEIPT_TEXT } from './nightShift';
 import { NightShiftScene } from './nightShiftScene';
+import { Peephole, PeepholeAction, PeepholeEvent } from './peephole';
+import { PeepholeScene } from './peepholeScene';
 import {
   clampToRoom,
   CRADLE,
@@ -190,7 +192,14 @@ export class Game {
   readonly pups = new Pups();
   readonly basement = new Basement();
   readonly nightShift = new NightShift();
+  readonly peephole = new Peephole();
   private nightScene!: NightShiftScene;
+  private peepholeScene!: PeepholeScene;
+  private peepholeDropFrame = false;
+  private peepholeCheckpoints: Record<'obtain' | 'deliver', { x: number; z: number; yaw: number; pitch: number }> = {
+    obtain: { x: 2.55, z: -2.95, yaw: 0, pitch: -0.2 },
+    deliver: { x: 1.35, z: 1.45, yaw: 0, pitch: -0.2 },
+  };
 
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
@@ -432,6 +441,7 @@ export class Game {
     this.scene.add(this.pups.root);
     this.scene.add(this.basement.root);
     this.nightScene = new NightShiftScene(this.scene, this.pups);
+    this.peepholeScene = new PeepholeScene(this.scene, this.basement);
     this.blanket = new CradleBlanket();
     this.scene.add(this.blanket.mesh);
     this.pups.callbacks = {
@@ -491,6 +501,7 @@ export class Game {
       onPhotoSave: () => this.requestPhotoSave(),
       onNightAction: (target) => this.handleNightAction(target),
       onNightReceiptClose: () => this.handleNightReceiptClose(),
+      onPeepholeAction: (action) => this.handlePeepholeAction(action),
     });
     this.hud.setHandMode(this.handMode);
     this.bindReducedMotion();
@@ -857,6 +868,10 @@ export class Game {
     this.xr?.panel.close();
     this.nightShift.reset();
     this.nightScene.stop();
+    this.peephole.reset();
+    this.peepholeScene.stop();
+    this.peepholeDropFrame = true;
+    this.hud.leavePeephole();
     this.hud.leaveNightShift();
     this.nightOutcomeShown = false;
     this.nightDropFrame = true;
@@ -958,6 +973,7 @@ export class Game {
     if (this.phase !== 'playing') return;
     if (this.hud.isEndingOpen || this.hud.isExitOpen || this.hud.isNoteOpen || this.hud.isDrawingOpen || this.hud.isHelpOpen || this.hud.isNightReceiptOpen) return;
     if (this.nightShift.active && this.nightShift.snapshot().stage === 'done') return;
+    if (this.peephole.active && !this.peephole.snapshot().canPause) return;
     this.stopRadio();
     this.setPhotoMode(false);
     // Opening the menu mid-carry lowers the doll gently instead of dropping it.
@@ -1076,7 +1092,7 @@ export class Game {
   }
 
   private startNightShift(summary: NightShiftSummary): void {
-    if (!this.nightShift.start(summary, { tuckedCount: this.tuckRitual.count, peephole: false })) return;
+    if (!this.nightShift.start(summary, { tuckedCount: this.tuckRitual.count, peephole: true })) return;
     this.nightOutcomeShown = false;
     this.nightDropFrame = true;
     this.nightWasFrozen = false;
@@ -1116,6 +1132,216 @@ export class Game {
     this.processNightEvents(events);
   }
 
+  private startPeepholeChapter(): void {
+    const nightSnap = this.nightShift.snapshot();
+    const rhythm = nightSnap.knockRhythm ?? [0.8, 1.8];
+    if (!this.peephole.start({ rhythm, variant: this.nightShift.variant ?? 'warm' })) return;
+    this.peepholeCheckpoints = {
+      obtain: { x: this.playerPos.x, z: this.playerPos.z, yaw: this.yaw, pitch: this.pitch },
+      deliver: { x: this.playerPos.x, z: this.playerPos.z, yaw: this.yaw, pitch: this.pitch },
+    };
+    this.peepholeDropFrame = true;
+    this.nightDropFrame = true;
+    this.basement.setDoorTarget(false);
+    this.basement.setLampLevel(0.72);
+    this.stopRadio();
+    this.xr?.panel.close();
+    this.keys.clear();
+    this.looking = false;
+    this.resetTouchInput();
+    for (const rig of this.handRigs) rig.root.visible = false;
+    this.grab = null;
+    this.hoverAnchor = null;
+    this.hoverNote = null;
+    this.hoverRadio = null;
+    this.hoverDrawing = null;
+    this.hasHover = false;
+    this.hud.setPrompt('');
+    this.hud.enterPeephole();
+    this.peepholeScene.start();
+    const events = this.peephole.drainEvents();
+    this.processPeepholeEvents(events);
+    const snapshot = this.peephole.snapshot();
+    this.hud.updatePeephole(snapshot);
+    this.peepholeScene.update(snapshot, this.camera, 0, {
+      xrActive: this.xrActive,
+      reducedMotion: this.prefersReducedMotion(),
+      playerPos: this.playerWorldPos(),
+    });
+    const ns = this.nightShift.snapshot();
+    this.nightScene.update(ns, this.camera, 0, {
+      xrActive: false,
+      reducedMotion: this.prefersReducedMotion(),
+      playerPos: this.playerWorldPos(),
+    });
+    if (this.xrActive) this.setXRHint(snapshot.hint);
+  }
+
+  private handlePeepholeAction(action: PeepholeAction): void {
+    this.peepholePerform(action);
+  }
+
+  private peepholeNearLook(): boolean {
+    const p = this.playerWorldPos();
+    const pos = this.peepholeScene.targetPosition('look');
+    return isAtExitDoor(p.x, p.z, true, true) || Math.hypot(p.x - pos.x, p.z - pos.z) <= 1.8;
+  }
+
+  private peepholeNearRecorder(): boolean {
+    const p = this.playerWorldPos();
+    const pos = this.peepholeScene.targetPosition('record');
+    return Math.hypot(p.x - pos.x, p.z - pos.z) <= 1.7;
+  }
+
+  private peepholePerform(action: PeepholeAction, opts: { pointer?: boolean } = {}): boolean {
+    if (!this.peephole.active || this.photoMode) return false;
+    const snap = this.peephole.snapshot();
+    if (!snap.actions.includes(action)) return false;
+    if (action === 'look') {
+      if (!this.peepholeNearLook()) {
+        this.hud.toast('Подойди к двери', 'info', 1400);
+        return false;
+      }
+      if (opts.pointer && !this.aimsAtExitDoor()) {
+        this.hud.toast(this.touchMode ? 'Коснись двери' : 'Наведись на дверь', 'info', 1200);
+        return false;
+      }
+    }
+    if (action === 'record' && !this.peepholeNearRecorder()) {
+      this.hud.toast('Подойди к магнитофону', 'info', 1400);
+      return false;
+    }
+    const accepted = this.peephole.act(action);
+    const events = this.peephole.drainEvents();
+    this.processPeepholeEvents(events);
+    if (this.peephole.active) {
+      const snapshot = this.peephole.snapshot();
+      this.hud.updatePeephole(snapshot);
+      this.peepholeScene.update(snapshot, this.camera, 0, {
+        xrActive: this.xrActive,
+        reducedMotion: this.prefersReducedMotion(),
+        playerPos: this.playerWorldPos(),
+      });
+      if (this.xrActive) this.setXRHint(snapshot.hint);
+    }
+    return accepted;
+  }
+
+  private peepholeInteractByKey(): void {
+    if (!this.peephole.active || this.photoMode) return;
+    const snap = this.peephole.snapshot();
+    if (snap.actions.length === 0) return;
+    if (snap.actions.includes('close')) {
+      this.peepholePerform('close');
+      return;
+    }
+    if (snap.actions.includes('record') && this.peepholeNearRecorder()) {
+      this.peepholePerform('record');
+      return;
+    }
+    if (snap.actions.includes('look') && this.peepholeNearLook()) {
+      this.peepholePerform('look');
+      return;
+    }
+    if (snap.actions.includes('mirror')) {
+      this.peepholePerform('mirror');
+      return;
+    }
+    if (snap.actions.includes('look')) this.peepholePerform('look');
+  }
+
+  private peepholePointerInteract(): boolean {
+    if (!this.peephole.active || this.photoMode) return false;
+    const snap = this.peephole.snapshot();
+    if (snap.actions.length === 0 || snap.viewOpen) return false;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const picked = this.peepholeScene.pickWorldTarget(this.raycaster, snap);
+    if (picked) {
+      this.peepholePerform(picked, { pointer: true });
+      return true;
+    }
+    return false;
+  }
+
+  private processPeepholeEvents(events: PeepholeEvent[]): void {
+    for (const event of events) {
+      switch (event.type) {
+        case 'sfx':
+          audio.playSfx(event.name, { volume: event.volume ?? 0.6 });
+          break;
+        case 'segment': {
+          const p = this.playerWorldPos();
+          this.peepholeCheckpoints[event.segment] = {
+            x: p.x,
+            z: p.z,
+            yaw: this.xrActive ? this.playerRig.rotation.y : this.yaw,
+            pitch: this.pitch,
+          };
+          break;
+        }
+        case 'assist':
+          this.hud.toast(event.text, 'info', 4200);
+          break;
+        case 'rollback': {
+          const cp = this.peepholeCheckpoints[event.segment];
+          if (this.xrActive) {
+            this.playerRig.position.set(cp.x, 0, cp.z);
+            this.playerRig.rotation.y = 0;
+            this.playerRig.updateMatrixWorld(true);
+            this.nightXrMove = { x: 0, z: 0 };
+          } else {
+            const resolved = resolvePlayerMove(this.playerPos.x, this.playerPos.z, cp.x, cp.z);
+            this.playerPos.set(resolved.x, 0, resolved.z);
+            this.playerRig.position.set(this.playerPos.x, 0, this.playerPos.z);
+            this.yaw = cp.yaw;
+            this.pitch = cp.pitch;
+            this.camera.position.set(0, SPAWN.eyeHeight, 0);
+            this.camera.quaternion.setFromEuler(this._e1.set(this.pitch, this.yaw, 0, 'YXZ'));
+            this.camera.fov = 64;
+            this.camera.updateProjectionMatrix();
+          }
+          this.keys.clear();
+          this.looking = false;
+          this.resetTouchInput();
+          this.nightDropFrame = true;
+          this.peepholeDropFrame = true;
+          break;
+        }
+        case 'complete':
+          this.completePeepholeChapter();
+          break;
+        case 'subtitle':
+        case 'knock':
+        case 'recorded':
+        case 'stage-clue':
+        case 'caught':
+        case 'photo':
+        case 'check':
+        case 'view':
+          break;
+      }
+    }
+  }
+
+  private completePeepholeChapter(): void {
+    this.nightShift.completePeephole();
+    this.hud.leavePeephole();
+    this.peephole.stop();
+    this.peepholeScene.stop();
+    this.basement.setDoorTarget(false);
+    this.nightDropFrame = true;
+    this.peepholeDropFrame = true;
+    this.nightXrMove = { x: 0, z: 0 };
+    const snap = this.nightShift.snapshot();
+    this.hud.updateNightShift(snap);
+    this.nightScene.update(snap, this.camera, 0, {
+      xrActive: this.xrActive,
+      reducedMotion: this.prefersReducedMotion(),
+      playerPos: this.playerWorldPos(),
+    });
+    if (this.xrActive) this.setXRHint(snap.hint);
+  }
+
   private handleNightAction(target: NightTarget): void {
     this.nightPerform(target);
   }
@@ -1145,6 +1371,7 @@ export class Game {
     const events = this.nightShift.drainEvents();
     const snapshot = this.nightShift.snapshot();
     this.processNightEvents(events);
+    if (this.peephole.active) return accepted;
     this.hud.updateNightShift(this.nightShift.snapshot());
     this.nightScene.update(this.nightShift.snapshot(), this.camera, 0, {
       xrActive: this.xrActive,
@@ -1247,15 +1474,16 @@ export class Game {
           this.onNightOutcome(event.outcome);
           break;
         case 'peephole-request':
-          // Chapter III is attached on top of chapter II in a separate PR.
-          this.nightShift.completePeephole();
+          if (!this.peephole.active) this.startPeepholeChapter();
           break;
         case 'stage':
           if (event.stage === 'choice') this.basement.setDoorAjar(true);
-          else if (event.stage === 'landing') this.basement.setDoorTarget(true);
+          else if (event.stage === 'landing') this.basement.setDoorTarget(false);
           else if (event.stage === 'receipt' || event.stage === 'left') this.basement.setDoorTarget(false);
           break;
         case 'subtitle':
+          if (event.text === 'Дверь открывается') this.basement.setDoorTarget(true);
+          break;
         case 'hint':
         case 'patrol':
         case 'fail':
@@ -1844,6 +2072,10 @@ export class Game {
     this.onPointerMove(e);
     if (this.grab) return;
     void this.unlockAudio();
+    if (this.peephole.active) {
+      this.peepholePointerInteract();
+      return;
+    }
     if (this.nightShift.active) {
       this.nightPointerInteract();
       return;
@@ -1933,6 +2165,21 @@ export class Game {
     void this.unlockAudio();
     // Photo mode is look-only: world actions (door, blanket, radio, Pups) must never fire.
     if (this.photoMode) {
+      this.beginTouchLook(e);
+      return;
+    }
+    if (this.peephole.active) {
+      const snapP = this.peephole.snapshot();
+      if (snapP.actions.length === 0 || snapP.viewOpen || snapP.photoVisible || snapP.reverseVisible) {
+        if (!snapP.viewOpen && !snapP.photoVisible && !snapP.reverseVisible) this.beginTouchLook(e);
+        return;
+      }
+      this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+      const picked = this.peepholeScene.pickWorldTarget(this.raycaster, snapP);
+      if (picked) {
+        this.peepholePerform(picked, { pointer: true });
+        return;
+      }
       this.beginTouchLook(e);
       return;
     }
@@ -2274,6 +2521,14 @@ export class Game {
       this.handleNightReceiptClose();
       return;
     }
+    if (this.peephole.active) {
+      const snapP = this.peephole.snapshot();
+      if (snapP.actions.includes('close')) {
+        this.peepholePerform('close');
+        return;
+      }
+      if (!snapP.canPause) return;
+    }
     if (this.nightShift.active && this.nightShift.snapshot().stage === 'done') {
       return;
     }
@@ -2303,6 +2558,10 @@ export class Game {
 
   private handleInteract(): void {
     if (this.phase !== 'playing' || this.grab) return;
+    if (this.peephole.active) {
+      this.peepholeInteractByKey();
+      return;
+    }
     if (this.nightShift.active) {
       this.nightInteractByKey();
       return;
@@ -2457,9 +2716,12 @@ export class Game {
     let moveX = 0;
     let moveZ = 0;
     const nightSnapshot = this.nightShift.active ? this.nightShift.snapshot() : null;
+    const peepholeSnapshot = this.peephole.active ? this.peephole.snapshot() : null;
     const nightLocked =
-      !!nightSnapshot &&
-      (this.photoMode || nightSnapshot.stage === 'intro' || nightSnapshot.covered || this.hud.isPaused || this.hud.isModalOpen);
+      (!!nightSnapshot &&
+        (this.photoMode || nightSnapshot.stage === 'intro' || nightSnapshot.covered || this.hud.isPaused || this.hud.isModalOpen)) ||
+      (!!peepholeSnapshot &&
+        (!peepholeSnapshot.canMove || this.photoMode || this.hud.isPaused || this.hud.isModalOpen));
     const inputLen = nightLocked ? 0 : Math.hypot(forward, strafe);
     if (inputLen > 0.06) {
       const sin = Math.sin(this.yaw);
@@ -2573,6 +2835,24 @@ export class Game {
     }
     for (const rig of this.handRigs) rig.root.visible = false;
     this.hud.setPointerVisible(false);
+    if (this.peephole.active) {
+      const snapP = this.peephole.snapshot();
+      if (!this.photoMode && !modal && !this.touchMode && this.pointerInside && snapP.actions.length > 0 && !snapP.viewOpen) {
+        this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+        const picked = this.peepholeScene.pickWorldTarget(this.raycaster, snapP);
+        const labels: Partial<Record<PeepholeAction, string>> = {
+          look: 'Посмотреть · [E]',
+          record: 'Записать стук · [E]',
+          mirror: 'Зеркальце · [E]',
+          close: 'Отойти · [Esc]',
+        };
+        this.hud.setHoverLabel(picked && labels[picked] ? labels[picked]! : null, this.pointerClient.x, this.pointerClient.y);
+      } else {
+        this.hud.setHoverLabel(null);
+      }
+      this.hud.setPrompt('');
+      return;
+    }
     if (!this.nightShift.active) return;
     const snapshot = this.nightShift.snapshot();
     if (snapshot.stage === 'done') {
@@ -2604,6 +2884,10 @@ export class Game {
   }
 
   private updateNightShift(rawDt: number): void {
+    if (this.peephole.active) {
+      this.updatePeepholeChapter(rawDt);
+      return;
+    }
     if (!this.nightShift.active) return;
     const receiptOpen = this.hud.isNightReceiptOpen || this.nightShift.snapshot().receiptOpen;
     const modelPaused = this.photoMode || this.hud.isPaused || this.hud.isHelpOpen;
@@ -2619,6 +2903,7 @@ export class Game {
         const move = this.nightMoveCommand();
         const events = this.nightShift.update(nightDt, { moveX: move.moveX, moveZ: move.moveZ });
         if (events.length > 0) this.processNightEvents(events);
+        if (this.peephole.active) return;
       }
     } else {
       this.nightDropFrame = true;
@@ -2635,6 +2920,42 @@ export class Game {
     if (this.xrActive) {
       this.setXRHint(this.nightOutcomeShown ? '' : snapshot.hint);
     }
+  }
+
+  private updatePeepholeChapter(rawDt: number): void {
+    if (!this.peephole.active) return;
+    const modelPaused = this.photoMode || this.hud.isPaused || this.hud.isHelpOpen;
+    const frozen = modelPaused || this.hud.isEndingOpen || this.hud.isExitOpen || this.nightFocusLost || document.hidden;
+    this.peephole.setPaused(modelPaused);
+    let dt = 0;
+    if (!frozen) {
+      if (this.peepholeDropFrame || this.nightDropFrame) {
+        this.peepholeDropFrame = false;
+        this.nightDropFrame = false;
+        dt = 0;
+      } else {
+        dt = Math.max(0, Math.min(0.5, rawDt));
+        const events = this.peephole.update(dt);
+        if (events.length > 0) this.processPeepholeEvents(events);
+      }
+    } else {
+      this.peepholeDropFrame = true;
+    }
+    if (!this.peephole.active) return;
+    const snapshot = this.peephole.snapshot();
+    this.hud.updatePeephole(snapshot);
+    this.peepholeScene.update(snapshot, this.camera, dt, {
+      xrActive: this.xrActive,
+      reducedMotion: this.prefersReducedMotion(),
+      playerPos: this.playerWorldPos(),
+    });
+    const nightSnap = this.nightShift.snapshot();
+    this.nightScene.update(nightSnap, this.camera, 0, {
+      xrActive: false,
+      reducedMotion: this.prefersReducedMotion(),
+      playerPos: this.playerWorldPos(),
+    });
+    if (this.xrActive) this.setXRHint(snapshot.hint);
   }
 
   private updateDesktop(dt: number): void {
@@ -3471,6 +3792,11 @@ export class Game {
 
   private updateHud(): void {
     if (this.phase === 'loading') return;
+    if (this.peephole.active || this.hud.isPeepholeMode) {
+      if (this.xr) this.xr.panel.mesh.visible = false;
+      if (this.peephole.active) this.hud.updatePeephole(this.peephole.snapshot());
+      return;
+    }
     if (this.nightShift.active) {
       if (this.xr) this.xr.panel.mesh.visible = false;
       if (!this.nightOutcomeShown) this.hud.updateNightShift(this.nightShift.snapshot());
@@ -3797,6 +4123,7 @@ export class Game {
     this.pendingExitSummary = null;
     if (this.nightShift.active) {
       this.nightDropFrame = true;
+      this.peepholeDropFrame = true;
       this.nightXrMove = { x: 0, z: 0 };
       if (this.hud.isNightReceiptOpen) this.hud.closeNightReceipt();
       if (this.xr) this.xr.panel.close();
@@ -3834,9 +4161,13 @@ export class Game {
       this.camera.updateProjectionMatrix();
       this.resizeDesktop();
       this.nightDropFrame = true;
+      this.peepholeDropFrame = true;
       this.nightXrMove = { x: 0, z: 0 };
       const snapN = this.nightShift.snapshot();
-      if (snapN.outcome) this.showNightOutcomeNow();
+      if (this.peephole.active) {
+        this.hud.enterPeephole();
+        this.hud.updatePeephole(this.peephole.snapshot());
+      } else if (snapN.outcome) this.showNightOutcomeNow();
       else {
         this.hud.enterNightShift();
         if (snapN.receiptOpen) this.hud.openNightReceipt();
@@ -4172,14 +4503,16 @@ export class Game {
     }
     for (const rig of this.handRigs) rig.root.visible = false;
     const snapshot = this.nightShift.snapshot();
-    const locked =
-      snapshot.stage === 'intro' ||
-      snapshot.covered ||
-      snapshot.receiptOpen ||
-      snapshot.stage === 'done' ||
-      this.photoMode ||
-      this.hud.isPaused ||
-      this.hud.isHelpOpen;
+    const peepSnap = this.peephole.active ? this.peephole.snapshot() : null;
+    const locked = peepSnap
+      ? !peepSnap.canMove || this.photoMode || this.hud.isPaused || this.hud.isHelpOpen
+      : snapshot.stage === 'intro' ||
+        snapshot.covered ||
+        snapshot.receiptOpen ||
+        snapshot.stage === 'done' ||
+        this.photoMode ||
+        this.hud.isPaused ||
+        this.hud.isHelpOpen;
     let moved = false;
     for (const source of session.inputSources) {
       const gp = source.gamepad;
@@ -4224,7 +4557,27 @@ export class Game {
         grip.rig.update(dt);
       }
     }
-    this.setXRHint(snapshot.outcome ? '' : snapshot.hint);
+    if (peepSnap) this.setXRHint(peepSnap.hint);
+    else this.setXRHint(snapshot.outcome ? '' : snapshot.hint);
+  }
+
+  private handlePeepholeXRSelect(index: number): void {
+    const xr = this.xr;
+    if (!xr) return;
+    void this.unlockAudio();
+    const info = this.getXRPoint(index, this._xrInfoA);
+    this.raycaster.ray.origin.copy(info.origin);
+    this.raycaster.ray.direction.copy(info.forward);
+    const handPoint = info.isHands ? info.point : undefined;
+    const button = this.peepholeScene.pickXrButton(this.raycaster, handPoint);
+    if (button) {
+      this.peepholePerform(button);
+      return;
+    }
+    const snapshot = this.peephole.snapshot();
+    if (snapshot.actions.length === 0) return;
+    const world = this.peepholeScene.pickWorldTarget(this.raycaster, snapshot, handPoint);
+    if (world) this.peepholePerform(world);
   }
 
   private handleNightXRSelect(index: number): void {
@@ -4264,7 +4617,8 @@ export class Game {
     if (!xr || !this.xrActive || this.phase !== 'playing' || this.exitShown) return;
     if (!this.xrSlotPoseReady(index)) return;
     if (this.nightShift.active) {
-      this.handleNightXRSelect(index);
+      if (this.peephole.active) this.handlePeepholeXRSelect(index);
+      else this.handleNightXRSelect(index);
       return;
     }
     if (xr.panel.isOpen) {
@@ -4393,6 +4747,8 @@ export class Game {
         exitShown: this.exitShown,
         nightShift: this.nightShift.snapshot(),
         nightScene: this.nightScene.debugState(),
+        peephole: this.peephole.snapshot(),
+        peepholeScene: this.peepholeScene.debugState(),
         nearExitDoor: this.isAtExitDoor(),
         xrHint: this.xrHintText,
         tuck: {
@@ -4451,6 +4807,15 @@ export class Game {
       },
       projectNightXrButton: (target: NightTarget | 'restart') => {
         const p = this.nightScene.xrButtonPosition(target);
+        if (!p) return null;
+        return { ...this.projectWorld(p), world: p.toArray() };
+      },
+      projectPeepholeTarget: (action: PeepholeAction) => {
+        const p = this.peepholeScene.targetPosition(action);
+        return { ...this.projectWorld(p), world: p.toArray() };
+      },
+      projectPeepholeXrButton: (action: PeepholeAction) => {
+        const p = this.peepholeScene.xrButtonPosition(action);
         if (!p) return null;
         return { ...this.projectWorld(p), world: p.toArray() };
       },

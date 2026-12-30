@@ -21,6 +21,11 @@ import {
   PATROL_WARN,
   nightOutcomeCopy,
 } from '../game/nightShift';
+import {
+  PeepholeAction,
+  PeepholeSnapshot,
+  peepholeActionLabel,
+} from '../game/peephole';
 
 export type ToastTone = 'good' | 'bad' | 'info';
 export type QualityMode = 'high' | 'low';
@@ -47,6 +52,7 @@ export interface HudCallbacks {
   onPhotoSave(): void;
   onNightAction(target: NightTarget): void;
   onNightReceiptClose(): void;
+  onPeepholeAction(action: PeepholeAction): void;
 }
 
 export interface EndingSummary {
@@ -200,9 +206,16 @@ export class Hud {
   private readonly nightReceiptText = byId<HTMLPreElement>('night-receipt-text');
   private readonly btnNightReceiptClose = byId<HTMLButtonElement>('btn-night-receipt-close');
   private readonly exitNightSummary = byId<HTMLParagraphElement>('exit-night-summary');
+  private readonly peepholeView = byId<HTMLDivElement>('peephole-view');
+  private readonly peepholeMirror = byId<HTMLDivElement>('peephole-mirror');
+  private readonly peepholeGrab = byId<HTMLDivElement>('peephole-grab');
+  private readonly peepholePhoto = byId<HTMLDivElement>('peephole-photo');
+  private readonly peepholeReverse = byId<HTMLDivElement>('peephole-reverse');
+  private readonly peepholeExitCheck = byId<HTMLDivElement>('peephole-exit-check');
   private nightMode = false;
   private nightReceiptOpen = false;
   private nightActionsKey = '';
+  private peepholeMode = false;
 
   private readonly dotEls: HTMLSpanElement[] = [];
   private lastPrompt = '';
@@ -505,6 +518,8 @@ export class Hud {
 
   enterNightShift(): void {
     this.nightMode = true;
+    this.peepholeMode = false;
+    this.hidePeepholeOverlays();
     document.body.classList.add('night-mode');
     this.title.classList.add('hidden');
     this.hud.classList.remove('hidden');
@@ -536,6 +551,8 @@ export class Hud {
 
   leaveNightShift(): void {
     this.nightMode = false;
+    this.peepholeMode = false;
+    this.hidePeepholeOverlays();
     document.body.classList.remove('night-mode');
     this.closeNightReceipt();
     this.nightFalse.classList.add('hidden');
@@ -634,6 +651,140 @@ export class Hud {
     const targets = snapshot.outcome ? [] : snapshot.availableTargets;
     this.rebuildNightActions(targets);
     this.nightActions.classList.toggle('hidden', targets.length === 0);
+  }
+
+  private hidePeepholeOverlays(): void {
+    for (const el of [this.peepholeView, this.peepholeMirror, this.peepholeGrab, this.peepholePhoto, this.peepholeReverse, this.peepholeExitCheck]) {
+      el.classList.add('hidden');
+      el.setAttribute('aria-hidden', 'true');
+    }
+  }
+
+  get isPeepholeMode(): boolean {
+    return this.peepholeMode;
+  }
+
+  enterPeephole(): void {
+    this.nightMode = true;
+    this.peepholeMode = true;
+    document.body.classList.add('night-mode');
+    this.title.classList.add('hidden');
+    this.hud.classList.remove('hidden');
+    document.body.classList.remove('is-title');
+    document.body.classList.add('is-playing');
+    this.hideEnding();
+    this.hideExit();
+    this.hideDrawing();
+    this.hideRadioTranscript();
+    this.closeNote();
+    this.closePause();
+    this.closeHelp();
+    this.closeNightReceipt();
+    this.clearToasts();
+    this.setEpilogueHint(false);
+    this.onboardingHint.classList.add('hidden');
+    this.onboardingVisible = false;
+    this.nightFalse.classList.add('hidden');
+    this.sleepCard.classList.add('hidden');
+    this.nightActionsKey = '';
+    this.nightActions.innerHTML = '';
+    this.setPrompt('');
+    this.hidePeepholeOverlays();
+    this.trustLabel.textContent = 'Глава III';
+    this.sleepLabel.textContent = 'Наблюдение';
+    this.trustCard.classList.remove('trust-low', 'trust-warm');
+    this.syncBackgroundAria();
+  }
+
+  leavePeephole(): void {
+    this.peepholeMode = false;
+    this.hidePeepholeOverlays();
+    this.nightActionsKey = '';
+    this.nightActions.innerHTML = '';
+    this.trustLabel.textContent = 'Тебя гладят';
+    this.sleepLabel.textContent = 'Проверка';
+  }
+
+  private rebuildPeepholeActions(actions: PeepholeAction[], snapshot: PeepholeSnapshot): void {
+    const labels = actions.map((a) => `${a}:${peepholeActionLabel(a, snapshot)}`);
+    const key = `peephole|${labels.join('|')}`;
+    if (key === this.nightActionsKey) return;
+    this.nightActionsKey = key;
+    this.nightActions.innerHTML = '';
+    for (const action of actions) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'night-action-btn';
+      button.id = `peephole-action-${action}`;
+      button.dataset.action = action;
+      button.textContent = peepholeActionLabel(action, snapshot);
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.cb.onPeepholeAction(action);
+      });
+      this.nightActions.appendChild(button);
+    }
+  }
+
+  /** Chapter III HUD: objective, mirror/rhythm inventory, danger margin, actions and overlays. */
+  updatePeephole(snapshot: PeepholeSnapshot): void {
+    if (!this.peepholeMode) return;
+    this.objectiveStep.textContent = 'Глава III';
+    this.objectiveTitle.textContent = snapshot.title;
+    this.objectiveHint.textContent = snapshot.hint;
+    this.trustValue.textContent = snapshot.observed ? 'видишь' : '—';
+    this.trustFill.style.width = snapshot.observed ? '100%' : snapshot.infiltrateStage >= 3 ? '30%' : '55%';
+    this.trustBarWrap.setAttribute('aria-valuenow', snapshot.observed ? '100' : '45');
+    this.trustBarWrap.setAttribute('aria-valuetext', snapshot.observed ? 'Двойник под наблюдением' : 'Двойник не под наблюдением');
+    this.trustLabel.textContent = 'Наблюдение';
+    this.trustMood.textContent = snapshot.mirrorHeld ? 'зеркальце' : snapshot.viewOpen ? 'глазок' : snapshot.observed ? 'наблюдаешь' : 'не видишь';
+    this.notesCounter.textContent = snapshot.failures > 0 ? `Провалов: ${snapshot.failures} / 2` : 'Ритм: 3 стука';
+    this.sleepCard.classList.add('hidden');
+    this.trustCard.classList.remove('trust-low', 'trust-warm');
+    this.nightFalse.classList.add('hidden');
+
+    this.nightSubtitle.classList.toggle('hidden', !snapshot.subtitle);
+    if (snapshot.subtitle) this.nightSubtitle.textContent = snapshot.subtitle;
+
+    this.nightAlert.classList.toggle('hidden', !snapshot.alertText);
+    if (snapshot.alertText) {
+      this.nightAlertText.textContent = snapshot.alertText;
+      this.nightAlertFill.style.width = `${Math.round(Math.max(0, Math.min(1, snapshot.alertRatio)) * 100)}%`;
+    }
+
+    this.nightInventory.classList.toggle('hidden', !snapshot.inventory);
+    if (snapshot.inventory) this.nightInventory.textContent = snapshot.inventory;
+
+    this.rebuildPeepholeActions(snapshot.actions, snapshot);
+    this.nightActions.classList.toggle('hidden', snapshot.actions.length === 0);
+
+    const viewVisible =
+      snapshot.active &&
+      snapshot.viewOpen &&
+      snapshot.viewMode !== 'closed' &&
+      snapshot.viewMode !== 'reverse' &&
+      snapshot.stage !== 'caught' &&
+      snapshot.stage !== 'done';
+    this.peepholeView.classList.toggle('hidden', !viewVisible);
+    this.peepholeView.setAttribute('aria-hidden', viewVisible ? 'false' : 'true');
+    const mirrorVisible =
+      snapshot.active &&
+      snapshot.mirrorHeld &&
+      !snapshot.viewOpen &&
+      snapshot.stage === 'task' &&
+      !snapshot.photoVisible;
+    this.peepholeMirror.classList.toggle('hidden', !mirrorVisible);
+    this.peepholeMirror.setAttribute('aria-hidden', mirrorVisible ? 'false' : 'true');
+    const grabVisible = snapshot.active && snapshot.stage === 'caught' && snapshot.caughtPhase === 'sleeve';
+    this.peepholeGrab.classList.toggle('hidden', !grabVisible);
+    this.peepholeGrab.setAttribute('aria-hidden', grabVisible ? 'false' : 'true');
+    this.peepholePhoto.classList.toggle('hidden', !snapshot.photoVisible);
+    this.peepholePhoto.setAttribute('aria-hidden', snapshot.photoVisible ? 'false' : 'true');
+    const reverseVisible = snapshot.active && snapshot.reverseVisible && snapshot.stage === 'resolution';
+    this.peepholeReverse.classList.toggle('hidden', !reverseVisible);
+    this.peepholeReverse.setAttribute('aria-hidden', reverseVisible ? 'false' : 'true');
+    this.peepholeExitCheck.classList.toggle('hidden', !snapshot.checkVisible);
   }
 
   openHelp(): void {
@@ -918,13 +1069,13 @@ export class Hud {
   }
 
   setPrompt(text: string, tone: 'idle' | 'active' | 'danger' = 'idle'): void {
+    this.promptBar.classList.toggle('hidden', text.trim().length === 0);
     if (text === this.lastPrompt && tone === this.lastPromptTone) return;
     this.lastPrompt = text;
     this.lastPromptTone = tone;
     this.promptText.innerHTML = escapeHtml(text).replace(/\[([^\]]+)\]/g, '<kbd>$1</kbd>');
     this.promptBar.classList.toggle('active', tone === 'active');
     this.promptBar.classList.toggle('danger', tone === 'danger');
-    this.promptBar.classList.toggle('hidden', text.trim().length === 0);
   }
 
   toast(text: string, tone: ToastTone = 'info', durationMs = 3800): void {
@@ -1088,6 +1239,7 @@ export class Hud {
     photoHandsVisible: boolean;
     nightReceiptOpen: boolean;
     nightMode: boolean;
+    peepholeOpen: boolean;
   } {
     return {
       noteOpen: this.noteOpen,
@@ -1102,6 +1254,7 @@ export class Hud {
       photoHandsVisible: this.photoHandsVisible,
       nightReceiptOpen: this.nightReceiptOpen,
       nightMode: this.nightMode,
+      peepholeOpen: this.peepholeMode,
     };
   }
 }
