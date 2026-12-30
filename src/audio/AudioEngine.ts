@@ -56,6 +56,9 @@ interface AmbientSession {
   timer: ReturnType<typeof setInterval> | null;
   out: GainNode;
   lampGain: GainNode;
+  lullabyGain: GainNode;
+  nextLullabyAt: number;
+  lullabyIndex: number;
   persistentNodes: AudioNode[];
   persistentSources: AudioScheduledSourceNode[];
   nextDripAt: number;
@@ -114,6 +117,15 @@ const TAPE_TICK_MS = 120;
 const TAPE_LOOKAHEAD = 0.35;
 const TAPE_NOTES: ReadonlyArray<number> = [57, 56, 52, 55, 57, 60, 59, 57, 55, 52, 50, 52];
 const NOISE_SECONDS = 1.6;
+
+// Two rocking groups per phrase. Leave the cadence unresolved until
+// the music box finally plays its full tune.
+const BASEMENT_LULLABIES = [
+  [69, 72, 71, 69, 64, 68],
+  [76, 72, 71, 70, 65, 64],
+  [69, 70, 76, 75, 72, 70],
+] as const;
+const BASEMENT_OFFSETS = [0, 0.81, 1.24, 2.48, 3.32, 3.8] as const;
 
 /**
  * Original A-minor lullaby in four 4-bar sections (A–A'–B–A''),
@@ -432,6 +444,7 @@ export class AudioEngine {
         tracker,
       };
       this.musicSession = session;
+      this.fadeAmbientLullaby(now);
       this.musicTick(session);
       session.timer = setInterval(() => this.musicTick(session), MUSIC_TICK_MS);
     } catch {
@@ -588,6 +601,7 @@ export class AudioEngine {
         tracker,
       };
       this.tapeSession = session;
+      this.fadeAmbientLullaby(now);
       this.tapeTick(session);
       session.timer = setInterval(() => this.tapeTick(session), TAPE_TICK_MS);
     } catch {
@@ -1023,6 +1037,15 @@ export class AudioEngine {
     return { nodes: [], sources: [], endTime: startTime, endSource: null };
   }
 
+  private addToneToVoice(v: Voice, tone: MusicBoxTone): void {
+    v.nodes.push(...tone.nodes);
+    v.sources.push(...tone.sources);
+    if (tone.endTime >= v.endTime) {
+      v.endTime = tone.endTime;
+      v.endSource = tone.endSource;
+    }
+  }
+
   private dropNode(node: AudioNode): void {
     this.nodes.delete(node);
     this.sources.delete(node as AudioScheduledSourceNode);
@@ -1211,10 +1234,15 @@ export class AudioEngine {
       g.connect(lampGain);
     }
 
+    const lullabyGain = addNode(this.makeGain(1));
+    lullabyGain.connect(out);
     const session: AmbientSession = {
       timer: null,
       out,
       lampGain,
+      lullabyGain,
+      nextLullabyAt: now + 3.5,
+      lullabyIndex: 0,
       persistentNodes,
       persistentSources,
       nextDripAt: now + 1.2,
@@ -1243,6 +1271,13 @@ export class AudioEngine {
         this.scheduleCrackle(now + 0.01, session.out);
         session.nextCrackleAt = now + 0.7 + Math.random() * 2.4;
       }
+      if (this.musicSession || this.tapeSession) {
+        session.nextLullabyAt = Math.max(session.nextLullabyAt, now + 3.5);
+      } else if (now >= session.nextLullabyAt) {
+        const index = session.lullabyIndex++;
+        session.nextLullabyAt = now + 15 + Math.random() * 9;
+        this.scheduleAmbientLullaby(now + 0.05, session.lullabyGain, index);
+      }
     } catch {
       // keep ambient alive even if one tick fails
     }
@@ -1262,6 +1297,74 @@ export class AudioEngine {
     } else {
       source.connect(destination);
     }
+  }
+
+  private fadeAmbientLullaby(now: number): void {
+    const session = this.ambientSession;
+    if (!session) return;
+    session.lullabyGain.gain.cancelScheduledValues(now);
+    session.lullabyGain.gain.setTargetAtTime(0, now, 0.07);
+  }
+
+  private scheduleAmbientLullaby(t: number, out: GainNode, index: number): void {
+    // Reopen only for a fresh phrase, never halfway through a faded one.
+    out.gain.setValueAtTime(1, t);
+    const v = this.createVoice(t);
+    const notes = BASEMENT_LULLABIES[index % BASEMENT_LULLABIES.length];
+    const side = index % 2 === 0 ? -1 : 1;
+    const pace = 0.97 + Math.random() * 0.1;
+
+    // Two strokes of a rusty rocker, with a shorter return stroke.
+    for (const [offset, from, to, level] of [[0, 184, 273, 0.014], [1.25, 255, 161, 0.009]]) {
+      const start = t + offset * pace;
+      const end = start + 0.84;
+      const wood = this.voiceOsc(v, 'sawtooth', from, start, end);
+      glide(wood.frequency, start, from, to, 0.63);
+      const tremolo = this.voiceOsc(v, 'sine', 13, start, end);
+      const depth = this.voiceGain(v, 5);
+      tremolo.connect(depth).connect(wood.frequency);
+      const grit = this.voiceNoise(v, start, end);
+      const resonance = this.voiceFilter(v, 'bandpass', 730, 3);
+      const env = this.voiceGain(v);
+      wood.connect(resonance);
+      grit.connect(resonance);
+      resonance.connect(env);
+      this.connectPanned(v, env, out, -side * 0.62);
+      env.gain.setValueAtTime(0, start);
+      env.gain.linearRampToValueAtTime(level, start + 0.23);
+      env.gain.exponentialRampToValueAtTime(0.0001, end);
+    }
+
+    // The bells and the wordless voice answer from opposite sides.
+    const start = t + 0.72;
+    const end = start + 5.85 * pace;
+    const bells = this.voiceFilter(v, 'lowpass', 2100);
+    this.connectPanned(v, bells, out, side * 0.44);
+    const hum = this.voiceOsc(v, 'triangle', midiToFreq(notes[0] - 12), start, end);
+    const vibrato = this.voiceOsc(v, 'sine', 4.7, start, end);
+    const depth = this.voiceGain(v, 1.6);
+    vibrato.connect(depth).connect(hum.frequency);
+    const voice = this.voiceGain(v);
+    this.routeVocal(v, hum, voice, [[380, 3, 0.6], [940, 5, 0.3]], 1, 0.68, 1200);
+    const air = this.voiceNoise(v, start, end);
+    const breath = this.voiceFilter(v, 'bandpass', 1350, 2);
+    air.connect(breath).connect(voice);
+    this.connectPanned(v, voice, out, -side * 0.28);
+    voice.gain.setValueAtTime(0, start);
+    notes.forEach((midi, i) => {
+      const when = start + BASEMENT_OFFSETS[i] * pace;
+      const pitch = i % 2 === 0 ? 1.006 : 0.989;
+      const tone = this.createMusicBoxTone(when, midi, 0.82, 0.046, bells, pitch);
+      this.addToneToVoice(v, tone);
+      // The voice lags behind the tines and slides into pitch.
+      const f = midiToFreq(midi - 12);
+      hum.frequency.linearRampToValueAtTime(f, when + 0.19);
+      hum.frequency.setValueAtTime(f, when + 0.39);
+      voice.gain.linearRampToValueAtTime(i % 3 === 0 ? 0.024 : 0.018, when + 0.31);
+      if (i === 2) voice.gain.linearRampToValueAtTime(0, when + pace * 1.16);
+    });
+    voice.gain.linearRampToValueAtTime(0, end);
+    if (v.endSource) this.scheduleRelease(v.endSource, v.endTime, v.nodes);
   }
 
   private scheduleCrackle(t: number, destination: AudioNode): void {
@@ -2105,24 +2208,14 @@ export class AudioEngine {
         pitch,
         0.12 * Math.sin(i * 0.9),
       );
-      for (const node of tone.nodes) v.nodes.push(node);
-      for (const src of tone.sources) v.sources.push(src);
-      if (tone.endTime >= v.endTime) {
-        v.endTime = tone.endTime;
-        v.endSource = tone.endSource;
-      }
+      this.addToneToVoice(v, tone);
     }
     for (const [midi, at] of [
       [45, 0],
       [40, 0.64],
     ] as ReadonlyArray<readonly [number, number]>) {
       const tone = this.createMusicBoxTone(t + at, midi, 0.8, 0.055, out, pitch, 0);
-      for (const node of tone.nodes) v.nodes.push(node);
-      for (const src of tone.sources) v.sources.push(src);
-      if (tone.endTime >= v.endTime) {
-        v.endTime = tone.endTime;
-        v.endSource = tone.endSource;
-      }
+      this.addToneToVoice(v, tone);
     }
   }
 
