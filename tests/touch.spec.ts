@@ -231,10 +231,12 @@ test.describe('Сенсорное управление (телефон/план�
           return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
         };
         const hand = document.getElementById('btn-hand-mode');
-        const icons = Array.from(document.querySelectorAll('.hud-buttons .icon-btn')).map((el) => {
-          const r = el.getBoundingClientRect();
-          return { width: r.width, height: r.height };
-        });
+        const icons = Array.from(document.querySelectorAll('.hud-buttons .icon-btn'))
+          .filter((el) => getComputedStyle(el).display !== 'none')
+          .map((el) => {
+            const r = el.getBoundingClientRect();
+            return { width: r.width, height: r.height };
+          });
         const onboarding = document.getElementById('onboarding-hint');
         return {
           overflow: document.documentElement.scrollWidth - window.innerWidth,

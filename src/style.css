@@ -1996,7 +1996,25 @@ body.touch-mode .radio-panel {
   width: auto;
   max-height: 34vh;
   overflow-y: auto;
-  z-index: 13;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  pointer-events: auto;
+  z-index: 15;
+}
+
+body.touch-mode .radio-stop kbd,
+body.touch-mode .note-actions kbd {
+  display: none;
+}
+
+body.touch-mode.radio-open .objective-card {
+  padding: 8px 12px 9px;
+}
+
+body.touch-mode.radio-open .objective-hint,
+body.touch-mode.radio-open .objective-dots,
+body.touch-mode.radio-open .toast-stack {
+  display: none !important;
 }
 
 body.touch-mode .radio-transcript {

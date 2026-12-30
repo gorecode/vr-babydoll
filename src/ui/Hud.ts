@@ -31,6 +31,7 @@ export interface HudCallbacks {
   onPhotoToggle(): void;
   onDrawingClose(): void;
   onRadioStop(): void;
+  onRadioTranscript(): void;
   onPhotoHandsToggle(): void;
   onPhotoSave(): void;
 }
@@ -43,6 +44,7 @@ export interface EndingSummary {
   elapsedSeconds: number;
   radioHeard?: boolean;
   drawingCollected?: boolean;
+  tucked?: boolean;
 }
 
 function escapeHtml(text: string): string {
@@ -60,7 +62,7 @@ const TOUCH_OBJECTIVE_HINTS: Record<string, string> = {
   tickle: 'Води пальцем по животу или пяточкам без нажатия — он засмеётся',
   hold: 'Переключи "Рука: хватать", схвати Пупса за торс, приподними и плавно покачай; не дёргай резко',
   cradle: 'Отнеси Пупса к колыбели у дальней стены, наведи и отпусти палец',
-  lullaby: 'Води пальцем по голове или животику Пупса в колыбели, пока он не уснёт',
+  lullaby: 'Води пальцем по голове или животику Пупса в колыбели, пока он не уснёт. Записки, плёнка и рисунок доступны до сна',
 };
 
 const TRUST_MOODS: Array<[number, string]> = [
@@ -131,6 +133,8 @@ export class Hud {
   private readonly radioProgress = byId<HTMLDivElement>('radio-progress');
   private readonly radioProgressFill = byId<HTMLSpanElement>('radio-progress-fill');
   private readonly btnRadioStop = byId<HTMLButtonElement>('btn-radio-stop');
+  private readonly radioStopLabel = byId<HTMLSpanElement>('radio-stop-label');
+  private readonly radioStopKbd = byId<HTMLElement>('radio-stop-kbd');
   private readonly epilogueHint = byId<HTMLDivElement>('epilogue-hint');
   private readonly helpModal = byId<HTMLDivElement>('help-modal');
   private readonly pauseMenu = byId<HTMLDivElement>('pause-menu');
@@ -154,6 +158,7 @@ export class Hud {
   private readonly btnPauseQuality = byId<HTMLButtonElement>('btn-pause-quality');
   private readonly btnHandMode = byId<HTMLButtonElement>('btn-hand-mode');
   private readonly btnPhoto = byId<HTMLButtonElement>('btn-photo');
+  private readonly btnRadioText = byId<HTMLButtonElement>('btn-radio-text');
   private readonly btnPhotoHands = byId<HTMLButtonElement>('btn-photo-hands');
   private readonly btnPhotoSave = byId<HTMLButtonElement>('btn-photo-save');
   private readonly photoUi = byId<HTMLDivElement>('photo-ui');
@@ -190,6 +195,8 @@ export class Hud {
   private photoOpen = false;
   private photoHandsVisible = false;
   private photoSaveTimer = 0;
+  private photoFocusReturn: HTMLElement | null = null;
+  private lastRadioHeard: boolean | null = null;
   private toastTimers = new Set<number>();
   private onboardingVisible = false;
   private onboardingTimer = 0;
@@ -222,6 +229,7 @@ export class Hud {
     this.btnNoteClose.addEventListener('click', () => this.cb.onNoteClose());
     this.btnDrawingClose.addEventListener('click', () => this.cb.onDrawingClose());
     this.btnRadioStop.addEventListener('click', () => this.cb.onRadioStop());
+    this.btnRadioText.addEventListener('click', () => this.cb.onRadioTranscript());
     this.btnOnboardingDismiss.addEventListener('click', () => this.dismissOnboarding());
     document.addEventListener('keydown', (e) => this.onFocusTrapKeydown(e));
     this.btnSound.addEventListener('click', () => this.cb.onSoundToggle());
@@ -502,12 +510,15 @@ export class Hud {
     return this.drawingOpen;
   }
 
-  showRadioTranscript(): void {
+  showRadioTranscript(playing = true): void {
     this.radioOpen = true;
-    this.radioKicker.textContent = RADIO.title;
+    this.radioKicker.textContent = playing ? RADIO.title : 'Плёнка №1 · расшифровка';
+    this.radioStopLabel.textContent = playing ? 'Стоп' : 'Закрыть';
+    this.radioStopKbd.toggleAttribute('hidden', !playing);
     this.radioTranscript.textContent = RADIO.transcript;
     this.radioPanel.classList.remove('hidden');
-    this.updateRadioProgress(0);
+    document.body.classList.add('radio-open');
+    this.updateRadioProgress(playing ? 0 : 1);
   }
 
   updateRadioProgress(ratio: number): void {
@@ -520,6 +531,11 @@ export class Hud {
   hideRadioTranscript(): void {
     this.radioOpen = false;
     this.radioPanel.classList.add('hidden');
+    document.body.classList.remove('radio-open');
+  }
+
+  get isRadioOpen(): boolean {
+    return this.radioOpen;
   }
 
   setEpilogueHint(visible: boolean): void {
@@ -566,6 +582,7 @@ export class Hud {
       notesTotal: summary.notesTotal,
       radioHeard: Boolean(summary.radioHeard),
       drawingCollected: Boolean(summary.drawingCollected),
+      tucked: Boolean(summary.tucked),
     });
     this.exitKicker.textContent = epilogue.kicker;
     this.exitTitle.textContent = 'Ты вышел из подвала';
@@ -661,6 +678,10 @@ export class Hud {
     }
 
     if (state.completed.length >= 1) this.dismissOnboarding();
+    if (state.radioHeard !== this.lastRadioHeard) {
+      this.lastRadioHeard = state.radioHeard;
+      this.btnRadioText.classList.toggle('hidden', !state.radioHeard);
+    }
   }
 
   pulseObjective(): void {
@@ -761,6 +782,14 @@ export class Hud {
   }
 
   setPhotoMode(active: boolean): void {
+    const wasOpen = this.photoOpen;
+    if (active && !wasOpen) {
+      const activeEl = document.activeElement;
+      this.photoFocusReturn =
+        activeEl instanceof HTMLElement && activeEl !== document.body && activeEl !== document.documentElement
+          ? activeEl
+          : null;
+    }
     this.photoOpen = active;
     window.clearTimeout(this.photoSaveTimer);
     this.btnPhotoSave.textContent = 'Снимок';
@@ -775,6 +804,21 @@ export class Hud {
       this.setHoverLabel(null);
     }
     this.setPhotoHandsVisible(false);
+    if (active && !wasOpen) {
+      this.btnPhotoHands.focus({ preventScroll: true });
+    } else if (!active && wasOpen) {
+      const target =
+        this.photoFocusReturn &&
+        this.photoFocusReturn.isConnected &&
+        !this.photoFocusReturn.closest('.hidden') &&
+        this.photoFocusReturn.getClientRects().length > 0
+          ? this.photoFocusReturn
+          : this.btnPhoto;
+      this.photoFocusReturn = null;
+      target.focus({ preventScroll: true });
+    } else if (!active) {
+      this.photoFocusReturn = null;
+    }
   }
 
   setPhotoHandsVisible(visible: boolean): void {

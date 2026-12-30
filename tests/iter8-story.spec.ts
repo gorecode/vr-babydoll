@@ -309,7 +309,9 @@ test.describe('Итерация 8: история подвала — радио,
     await walkOut();
     await expect(page.locator('#exit-kicker')).toContainText('Горький финал');
     await expect(page.locator('#exit-kicker')).toContainText('голоса подвала');
-    await expect(page.locator('#exit-text')).toContainText('знаешь, кем была нянечка');
+    await expect(page.locator('#exit-text')).toContainText('услышал плёнку');
+    await expect(page.locator('#exit-text')).toContainText('рассмотрел рисунок');
+    await expect(page.locator('#exit-text')).not.toContainText('записки');
     await expect(page.locator('#exit-afterword')).toContainText('44');
 
     // Final restart clears lore progress after the exit screen.

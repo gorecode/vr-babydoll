@@ -36,7 +36,7 @@ export class XrPanel {
     if (key !== this.key) {
       this.key = key;
       const title = note?.title ?? (state.asleep ? 'Пупс уснул' : state.objective.title);
-      const text = note?.text ?? (state.asleep ? 'Выйди из VR, чтобы увидеть финал' : hints[state.objective.id]);
+      const text = note?.text ?? (state.asleep ? 'Укрой одеялом или выйди через дверь' : hints[state.objective.id]);
       const caption = note ? 'ТРИГГЕР ИЛИ ЩИПОК   ·   ЗАКРЫТЬ'
         : state.inCradle ? `СОН   ${percent}%` : `ДОВЕРИЕ   ${state.trust}`;
       this.paint(title, text, caption);

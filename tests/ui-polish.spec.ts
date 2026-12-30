@@ -41,7 +41,8 @@ test.describe('UX-полировка: онбординг, доступность
     await expect(help).toContainText('Как играть');
     await expect(help).toContainText('стрелки');
     await expect(help).toContainText('Q');
-    await expect(help).toContainText('Tab');
+    await expect(help).not.toContainText('Tab');
+    await expect(help).toContainText('T');
     await expect(help).toContainText('R');
     await expect(help).toContainText('G');
     await expect(help).toContainText('M');
