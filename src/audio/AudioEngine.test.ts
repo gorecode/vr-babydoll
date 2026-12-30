@@ -17,6 +17,10 @@ const ALL_SFX: SfxName[] = [
   'success',
   'whisper',
   'footstep',
+  'yawn',
+  'murmur',
+  'tuck',
+  'breath',
 ];
 
 class FakeAudioParam {
