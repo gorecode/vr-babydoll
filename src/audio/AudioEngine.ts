@@ -80,6 +80,15 @@ interface HeartbeatSession {
   tracker: NodeTracker;
 }
 
+interface TapeSession {
+  timer: ReturnType<typeof setInterval> | null;
+  out: GainNode;
+  nextCrackleAt: number;
+  nextToneAt: number;
+  noteIndex: number;
+  tracker: NodeTracker;
+}
+
 interface MusicBoxTone {
   nodes: AudioNode[];
   sources: AudioScheduledSourceNode[];
@@ -101,6 +110,9 @@ const MUSIC_TICK_MS = 80;
 const AMBIENT_TICK_MS = 200;
 const HEARTBEAT_TICK_MS = 60;
 const HEARTBEAT_LOOKAHEAD = 0.2;
+const TAPE_TICK_MS = 120;
+const TAPE_LOOKAHEAD = 0.35;
+const TAPE_NOTES: ReadonlyArray<number> = [57, 56, 52, 55, 57, 60, 59, 57, 55, 52, 50, 52];
 const NOISE_SECONDS = 1.6;
 
 /**
@@ -228,6 +240,7 @@ export class AudioEngine {
   private ambientSession: AmbientSession | null = null;
   private musicSession: MusicSession | null = null;
   private heartbeatSession: HeartbeatSession | null = null;
+  private tapeSession: TapeSession | null = null;
 
   // ---------------------------------------------------------------------------
   // Public API
@@ -531,11 +544,107 @@ export class AudioEngine {
     }
   }
 
+  startTape(): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'closed' || this.tapeSession) return;
+    try {
+      const bus = this.sfxBus;
+      if (!bus) return;
+      const out = this.makeGain(0);
+      out.connect(bus);
+      const now = ctx.currentTime;
+      out.gain.setValueAtTime(0.0001, now);
+      out.gain.linearRampToValueAtTime(0.85, now + 0.18);
+      const tracker: NodeTracker = { nodes: new Set(), sources: new Set() };
+      // Faint tape hiss bed.
+      const hiss = this.makeNoise(now, undefined, true);
+      const hp = this.makeFilter('highpass', 1200, 0.7);
+      const lp = this.makeFilter('lowpass', 3600, 0.8);
+      const hissGain = this.makeGain(0.055);
+      hiss.connect(hp);
+      hp.connect(lp);
+      lp.connect(hissGain);
+      hissGain.connect(out);
+      for (const node of [hiss, hp, lp, hissGain]) tracker.nodes.add(node);
+      tracker.sources.add(hiss);
+      // Mains hum of the old recorder.
+      const hum = this.makeOsc('sine', 55, now);
+      const hum2 = this.makeOsc('triangle', 110, now);
+      const humGain = this.makeGain(0.018);
+      const hum2Gain = this.makeGain(0.008);
+      hum.connect(humGain);
+      humGain.connect(out);
+      hum2.connect(hum2Gain);
+      hum2Gain.connect(out);
+      for (const node of [hum, hum2, humGain, hum2Gain]) tracker.nodes.add(node);
+      tracker.sources.add(hum);
+      tracker.sources.add(hum2);
+      const session: TapeSession = {
+        timer: null,
+        out,
+        nextCrackleAt: now + 0.05,
+        nextToneAt: now + 0.35,
+        noteIndex: 0,
+        tracker,
+      };
+      this.tapeSession = session;
+      this.tapeTick(session);
+      session.timer = setInterval(() => this.tapeTick(session), TAPE_TICK_MS);
+    } catch {
+      this.stopTape();
+    }
+  }
+
+  stopTape(): void {
+    const session = this.tapeSession;
+    this.tapeSession = null;
+    if (!session) return;
+    if (session.timer !== null) {
+      clearInterval(session.timer);
+      session.timer = null;
+    }
+    const ctx = this.ctx;
+    if (!ctx) {
+      for (const node of session.tracker.nodes) this.dropNode(node);
+      this.dropNode(session.out);
+      session.tracker.nodes.clear();
+      session.tracker.sources.clear();
+      return;
+    }
+    try {
+      const now = ctx.currentTime;
+      const gain = session.out.gain;
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(Math.max(0.0001, gain.value), now);
+      gain.linearRampToValueAtTime(0.0001, now + 0.22);
+      for (const src of [...session.tracker.sources]) {
+        try {
+          src.stop(now + 0.26);
+        } catch {
+          // already stopped
+        }
+      }
+      const nodes = [...session.tracker.nodes, session.out];
+      const tracker = session.tracker;
+      this.scheduleTimeout(() => {
+        for (const node of nodes) this.dropNode(node);
+        tracker.nodes.clear();
+        tracker.sources.clear();
+      }, 360);
+    } catch {
+      for (const node of session.tracker.nodes) this.dropNode(node);
+      this.dropNode(session.out);
+      session.tracker.nodes.clear();
+      session.tracker.sources.clear();
+    }
+  }
+
   dispose(): void {
     for (const session of [
       this.ambientSession,
       this.musicSession,
       this.heartbeatSession,
+      this.tapeSession,
     ]) {
       if (session && session.timer !== null) {
         clearInterval(session.timer);
@@ -545,6 +654,7 @@ export class AudioEngine {
     this.ambientSession = null;
     this.musicSession = null;
     this.heartbeatSession = null;
+    this.tapeSession = null;
 
     for (const id of this.cleanupTimers) clearTimeout(id);
     this.cleanupTimers.clear();
@@ -1422,6 +1532,83 @@ export class AudioEngine {
     if (v.endSource) {
       this.scheduleRelease(v.endSource, v.endTime, v.nodes, session.tracker);
     }
+  }
+
+  private tapeTick(session: TapeSession): void {
+    if (this.tapeSession !== session) return;
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'closed') return;
+    try {
+      const now = ctx.currentTime;
+      if (session.nextCrackleAt < now - 0.5) session.nextCrackleAt = now + 0.05;
+      let guard = 0;
+      while (session.nextCrackleAt < now + TAPE_LOOKAHEAD && guard++ < 8) {
+        this.scheduleTapeCrackle(session, session.nextCrackleAt);
+        session.nextCrackleAt += 0.16 + Math.random() * 0.55;
+      }
+      if (session.nextToneAt < now - 0.5) session.nextToneAt = now + 0.1;
+      guard = 0;
+      while (session.nextToneAt < now + TAPE_LOOKAHEAD && guard++ < 4) {
+        const midi = TAPE_NOTES[session.noteIndex % TAPE_NOTES.length];
+        session.noteIndex += 1;
+        const dur = 0.85 + (session.noteIndex % 3) * 0.16;
+        this.scheduleTapeTone(session, session.nextToneAt, midi, dur);
+        session.nextToneAt += 0.94;
+      }
+    } catch {
+      // keep the tape alive even if one tick fails
+    }
+  }
+
+  private scheduleTapeCrackle(session: TapeSession, t: number): void {
+    const v = this.createVoice(t);
+    const dur = 0.012 + Math.random() * 0.03;
+    const noise = this.voiceNoise(v, t, t + dur + 0.02);
+    const filter = this.voiceFilter(v, 'bandpass', 1300 + Math.random() * 2400, 2.4);
+    const env = this.voiceGain(v, 0);
+    noise.connect(filter);
+    filter.connect(env);
+    env.connect(session.out);
+    expEnvelope(env.gain, t, 0.008 + Math.random() * 0.016, 0.002, dur);
+    for (const node of v.nodes) session.tracker.nodes.add(node);
+    for (const src of v.sources) session.tracker.sources.add(src);
+    if (v.endSource) this.scheduleRelease(v.endSource, v.endTime, v.nodes, session.tracker);
+  }
+
+  private scheduleTapeTone(session: TapeSession, when: number, midi: number, dur: number): void {
+    const v = this.createVoice(when);
+    const f = midiToFreq(midi, 1);
+    const wobble = f * 0.018;
+    const osc = this.voiceOsc(v, 'triangle', f, when, when + dur + 0.22);
+    osc.frequency.setValueAtTime(f, when);
+    osc.frequency.linearRampToValueAtTime(f + wobble, when + dur * 0.5);
+    osc.frequency.linearRampToValueAtTime(f - wobble * 0.6, when + dur);
+    const sub = this.voiceOsc(v, 'sine', f * 0.5, when, when + dur + 0.2);
+    const lp = this.voiceFilter(v, 'lowpass', 720, 0.9);
+    const env = this.voiceGain(v, 0);
+    osc.connect(lp);
+    sub.connect(lp);
+    lp.connect(env);
+    env.connect(session.out);
+    env.gain.setValueAtTime(0.0001, when);
+    env.gain.linearRampToValueAtTime(0.055, when + 0.08);
+    env.gain.exponentialRampToValueAtTime(0.038, when + Math.max(0.12, dur * 0.7));
+    env.gain.exponentialRampToValueAtTime(0.0001, when + dur + 0.15);
+
+    // Breathe-like ghostly swell under the note.
+    const whisper = this.voiceNoise(v, when, when + dur + 0.08);
+    const wf = this.voiceFilter(v, 'bandpass', 620, 4.5);
+    const wg = this.voiceGain(v, 0);
+    whisper.connect(wf);
+    wf.connect(wg);
+    wg.connect(session.out);
+    wg.gain.setValueAtTime(0.0001, when);
+    wg.gain.linearRampToValueAtTime(0.012, when + 0.15);
+    wg.gain.exponentialRampToValueAtTime(0.0001, when + dur + 0.06);
+
+    for (const node of v.nodes) session.tracker.nodes.add(node);
+    for (const src of v.sources) session.tracker.sources.add(src);
+    if (v.endSource) this.scheduleRelease(v.endSource, v.endTime, v.nodes, session.tracker);
   }
 
   // ---------------------------------------------------------------------------

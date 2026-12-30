@@ -20,6 +20,10 @@ export interface PupsState {
     notesRead: string[];
     notesTotal: number;
     rockHalfCycles: number;
+    radioHeard: boolean;
+    radioPlaying: boolean;
+    radioElapsed: number;
+    drawingCollected: boolean;
   };
   pups: {
     usingFallback: boolean;
@@ -35,11 +39,30 @@ export interface PupsState {
     baseClip: string;
     reaction: string | null;
   };
-  basement: { usingFallback: boolean; lampLevel: number; doorProgress: number };
+  basement: {
+    usingFallback: boolean;
+    lampLevel: number;
+    doorProgress: number;
+    hasRadio: boolean;
+    radioActive: boolean;
+    hasDrawing: boolean;
+    drawingCollected: boolean;
+  };
   hoverAnchor: string | null;
   hoverNote: string | null;
+  hoverRadio: string | null;
+  hoverDrawing: string | null;
   grab: { anchorId: string; mode: string; lifted: boolean; handSpeed: number } | null;
-  hud: { noteOpen: boolean; helpOpen: boolean; pauseOpen: boolean; endingOpen: boolean; exitOpen: boolean; prompt: string };
+  hud: {
+    noteOpen: boolean;
+    drawingOpen: boolean;
+    radioOpen: boolean;
+    helpOpen: boolean;
+    pauseOpen: boolean;
+    endingOpen: boolean;
+    exitOpen: boolean;
+    prompt: string;
+  };
   endingShown: boolean;
   epilogue: boolean;
   exitShown: boolean;
@@ -100,10 +123,29 @@ export async function teleport(page: Page, x: number, z: number, yaw = 0, pitch 
   await page.waitForTimeout(250);
 }
 
+async function waitForAnimationFrames(page: Page, count = 3): Promise<void> {
+  await page.evaluate(
+    (n) =>
+      new Promise<void>((resolve) => {
+        let left = n;
+        const step = (): void => {
+          left -= 1;
+          if (left <= 0) resolve();
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }),
+    count,
+  );
+}
+
 export async function aimAtWorld(page: Page, x: number, y: number, z: number): Promise<void> {
   await page.evaluate(([px, py, pz]) => {
     (window as unknown as { __PUPS__: { lookAt: (x: number, y: number, z: number) => void } }).__PUPS__.lookAt(px, py, pz);
   }, [x, y, z] as const);
+  // Software WebGL on shared runners can render slower than a fixed delay:
+  // wait for real frames so lookAt reaches the camera before projecting/clicking.
+  await waitForAnimationFrames(page);
   await page.waitForTimeout(650);
 }
 
@@ -134,6 +176,7 @@ export async function aimAtAnchor(page: Page, id: string): Promise<ProjectedPoin
     return anchor;
   }, id);
   if (!world) throw new Error(`Unknown anchor ${id}`);
+  await waitForAnimationFrames(page);
   await page.waitForTimeout(650);
   return projectAnchor(page, id);
 }

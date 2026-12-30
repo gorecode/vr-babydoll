@@ -166,7 +166,7 @@
             <span><kbd>WASD</kbd> идти</span>
             <span><kbd>ПКМ</kbd> осмотреться</span>
             <span><kbd>ЛКМ</kbd> взять / согнуть</span>
-            <span><kbd>E</kbd> записка / укрыть</span>
+            <span><kbd>E</kbd> записка / радио / рисунок / укрыть</span>
             <span><kbd>R</kbd> сбросить позу</span>
             <span><kbd>P</kbd> фото</span>
           </div>
@@ -175,6 +175,17 @@
             <span>Свайп по сцене — осмотреться</span>
             <span>«Рука» — гладить / хватать</span>
           </div>
+          <div id="radio-panel" class="radio-panel hidden" role="region" aria-label="Запись на плёнке" aria-live="polite">
+            <div class="radio-panel-head">
+              <span class="radio-panel-kicker" id="radio-kicker">Старая плёнка</span>
+              <button id="btn-radio-stop" class="radio-stop" type="button" aria-label="Остановить запись">Стоп <kbd>E</kbd></button>
+            </div>
+            <p id="radio-transcript" class="radio-transcript"></p>
+            <div class="radio-progress" id="radio-progress" role="progressbar" aria-label="Запись плёнки" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <span id="radio-progress-fill"></span>
+            </div>
+          </div>
+          <div id="epilogue-hint" class="epilogue-hint hidden" role="status"></div>
           <div class="prompt-bar" id="prompt-bar" aria-live="polite">
             <span class="prompt-dot"></span>
             <span id="prompt-text">Наведи руку на Пупса</span>
@@ -213,6 +224,22 @@
         </div>
       </div>
 
+      <!-- ───── Child's drawing close-up ───── -->
+      <div id="drawing-modal" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="drawing-title">
+        <div class="note-paper drawing-paper">
+          <div class="note-tape" aria-hidden="true"></div>
+          <div class="note-kicker" id="drawing-kicker">Находка · детский рисунок</div>
+          <h2 id="drawing-title">Рисунок · «Наш подвал»</h2>
+          <div class="drawing-frame">
+            <canvas id="drawing-canvas" width="640" height="800" aria-label="Детский рисунок: солнце, дом с открытой дверью, нянечка с Пупсом на руках"></canvas>
+          </div>
+          <p id="drawing-text"></p>
+          <div class="note-actions">
+            <button id="btn-drawing-close" class="btn btn-ink" type="button">Закрыть <kbd>E</kbd></button>
+          </div>
+        </div>
+      </div>
+
       <!-- ───── Help ───── -->
       <div id="help-modal" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="help-title">
         <div class="sheet">
@@ -229,7 +256,7 @@
                 <li><kbd>ЛКМ</kbd> на ручке, ножке или голове — потянуть, согнуть, наклонить</li>
                 <li>Движение рукой по животу, щекам или пяточкам <em>без нажатия</em> — щекотка</li>
                 <li><kbd>Q</kbd> или <kbd>Tab</kbd> — сменить активную руку (правая / левая)</li>
-                <li><kbd>E</kbd> — прочитать записку рядом или навести на неё курсор</li>
+                <li><kbd>E</kbd> — прочитать записку, рассмотреть рисунок или включить магнитофон рядом (или навести на них курсор)</li>
                 <li>После сна подойди к колыбели и нажми <kbd>E</kbd> или кликни по Пупсу — укрыть его одеялом (можно и в «Осмотреться»)</li>
                 <li><kbd>R</kbd> — вернуть ручки, ножки и голову в исходную позу</li>
                 <li><kbd>H</kbd> или <kbd>F1</kbd> — эта памятка, <kbd>Esc</kbd> — пауза и меню</li>
@@ -245,7 +272,7 @@
                 <li>Кнопка <em>«Рука: гладить»</em> вверху справа переключает на <em>«Рука: хватать»</em>.</li>
                 <li>В режиме «гладить» поставь палец на Пупса и веди по животу, щёчкам или пяточкам — это касание и щекотка; 3D-рука следует за пальцем.</li>
                 <li>В режиме «хватать» потяни пальцем торс, ручку, ножку или голову — Пупс поднимется; отпусти палец, чтобы опустить или уложить в колыбель.</li>
-                <li>Коснись пальцем записки, чтобы прочитать её.</li>
+                <li>Коснись пальцем записки, рисунка на столе или магнитофона на табурете — они откроются или заиграют.</li>
                 <li>Когда Пупс уснёт, коснись колыбели, чтобы укрыть его одеялом; одеяло можно поправлять и в «Осмотреться».</li>
                 <li>Кнопка <em>«Фото»</em> (или <kbd>P</kbd>) — фоторежим без интерфейса; джойстик и обзор продолжают работать; внизу справа доступны кнопки «Руки» и «Снимок», повторное нажатие «Фото» возвращает HUD.</li>
               </ul>
@@ -266,8 +293,9 @@
               <h3>Маленькая история</h3>
               <p class="help-story">
                 Пупсу нужны забота и тёплые руки. Следи за доверием: резкие рывки и падения его пугают, а
-                щекотка, покачивание и записки — успокаивают. Три записки в подвале объяснят, кто оставил его
-                здесь. Финал зависит от того, каким ты довёл Пупса до сна.
+                щекотка, покачивание и записки — успокаивают. Три записки, старая плёнка и детский рисунок в
+                подвале объяснят, кто оставил его здесь. Финал зависит от того, каким ты довёл Пупса до сна,
+                а эпилог — от того, что ты успел узнать.
               </p>
             </div>
           </div>
@@ -318,7 +346,7 @@
       <!-- ───── Exit (door) ───── -->
       <div id="exit-screen" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="exit-title">
         <div class="ending-card">
-          <div class="ending-kicker">Финал · выход</div>
+          <div class="ending-kicker" id="exit-kicker">Финал · выход</div>
           <h2 id="exit-title">Ты вышел из подвала</h2>
           <p id="exit-text"></p>
           <div class="ending-stats">
@@ -326,6 +354,7 @@
             <div><span class="stat-label">Записки</span><span class="stat-value" id="exit-notes">0 / 3</span></div>
             <div><span class="stat-label">Время</span><span class="stat-value" id="exit-time">0:00</span></div>
           </div>
+          <p id="exit-afterword" class="exit-afterword"></p>
           <div class="ending-actions">
             <button id="btn-exit-again" class="btn btn-primary" type="button">Начать заново</button>
           </div>
