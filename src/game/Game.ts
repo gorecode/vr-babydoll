@@ -1,12 +1,16 @@
 import {
   ACESFilmicToneMapping,
+  BufferAttribute,
   BufferGeometry,
   Clock,
+  DoubleSide,
   Euler,
   Group,
   Line,
   LineBasicMaterial,
   MathUtils,
+  Mesh,
+  MeshStandardMaterial,
   PCFSoftShadowMap,
   PerspectiveCamera,
   Plane,
@@ -33,7 +37,15 @@ import { bootProgress, bootText } from './boot';
 import type { LoadProgress } from './loadProgress';
 import { applyLookDelta, isAtExitDoor, MOUSE_LOOK_SENSITIVITY, rayHitsDoorPlane, TOUCH_LOOK_SENSITIVITY } from './navigation';
 import { resolveQuality } from './quality';
-import { GameEvent, GameProgress, LULLABY_SECONDS, NOTES } from './logic';
+import {
+  GameEvent,
+  GameProgress,
+  LifeReactionKind,
+  LifeReactions,
+  LULLABY_SECONDS,
+  NOTES,
+  TuckRitual,
+} from './logic';
 import { Pups, PupsAnchor } from './Pups';
 import {
   clampToRoom,
@@ -250,6 +262,16 @@ export class Game {
   private epilogue = false;
   private exitShown = false;
 
+  // life reactions, breathing and the cradle blanket ritual
+  private readonly lifeReactions = new LifeReactions();
+  private readonly tuckRitual = new TuckRitual();
+  private readonly blanket: CradleBlanket;
+  private tuckAim = false;
+  private playerMoving = false;
+  private sleepBreathTimer = 0;
+  private lastLifeReaction: LifeReactionKind | null = null;
+  private readonly lifeCounts = { yawn: 0, murmur: 0, lamp: 0 };
+
   // rigged Blender hands asset
   private handsAsset: HandsAsset | null = null;
   private handsUsingFallback = false;
@@ -369,6 +391,8 @@ export class Game {
 
     this.scene.add(this.pups.root);
     this.scene.add(this.basement.root);
+    this.blanket = new CradleBlanket();
+    this.scene.add(this.blanket.mesh);
     this.pups.callbacks = {
       onBodyCarryStart: (wasInCradle) => this.onBodyCarryStart(wasInCradle),
       onBodyRelease: (placed, dropHeight) => this.onBodyRelease(placed, dropHeight),
@@ -786,6 +810,16 @@ export class Game {
     this.endingSummary = null;
     this.epilogue = false;
     this.exitShown = false;
+    this.lifeReactions.reset();
+    this.tuckRitual.reset();
+    this.tuckAim = false;
+    this.playerMoving = false;
+    this.sleepBreathTimer = 0;
+    this.lastLifeReaction = null;
+    this.lifeCounts.yawn = 0;
+    this.lifeCounts.murmur = 0;
+    this.lifeCounts.lamp = 0;
+    this.blanket.update(0, 0, 0);
     this.grab = null;
     this.hoverAnchor = null;
     this.hoverNote = null;
@@ -917,6 +951,76 @@ export class Game {
         elapsedSeconds: this.elapsedRun,
       };
     this.hud.showExit(summary);
+  }
+
+  // ─────────────────────────── cradle blanket & life ───────────────────────────
+
+  private playerWorldPos(): { x: number; z: number } {
+    return this.xrActive ? { x: this.playerRig.position.x, z: this.playerRig.position.z } : { x: this.playerPos.x, z: this.playerPos.z };
+  }
+
+  private nearCradle(radius = 2.65): boolean {
+    const p = this.playerWorldPos();
+    return Math.hypot(p.x - CRADLE_POSITION.x, p.z - CRADLE_POSITION.z) <= radius;
+  }
+
+  /** Ray-sphere test against the blanket raised over the sleeping doll. */
+  private aimsAtBlanket(): boolean {
+    if (!this.pups.isInCradle) return false;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const ray = this.raycaster.ray;
+    const cx = CRADLE_POSITION.x;
+    const cy = CRADLE_POSITION.y + 0.06;
+    const cz = CRADLE_POSITION.z + 0.05;
+    const ox = ray.origin.x - cx;
+    const oy = ray.origin.y - cy;
+    const oz = ray.origin.z - cz;
+    const t = -(ox * ray.direction.x + oy * ray.direction.y + oz * ray.direction.z);
+    if (t < 0) return false;
+    const closestSq = ox * ox + oy * oy + oz * oz - t * t;
+    return closestSq <= 0.38 * 0.38;
+  }
+
+  private tuckPups(): void {
+    if (!this.progress.asleep || !this.pups.isInCradle) return;
+    if (!this.tuckRitual.request(this.progress.asleep, this.pups.isInCradle)) return;
+    const first = this.tuckRitual.count === 1;
+    audio.playSfx('tuck', {
+      volume: first ? 0.72 : 0.55,
+      pitch: first ? 1 : 1.06,
+      pan: this.cradlePan(),
+    });
+    if (first) {
+      this.hud.toast('Ты бережно укрыл Пупса одеялом', 'good', 2600);
+    } else {
+      this.hud.toast('Одеяло поправлено — Пупс тихо сопит', 'info', 1900);
+    }
+  }
+
+  private lampFlickerValue(): number {
+    // Read-only access to Basement's existing flicker value without adding API there.
+    const b = this.basement as unknown as { flickerValue?: number };
+    return typeof b.flickerValue === 'number' ? b.flickerValue : 1;
+  }
+
+  private onLifeReaction(kind: LifeReactionKind): void {
+    this.lastLifeReaction = kind;
+    this.lifeCounts[kind] += 1;
+    if (kind === 'yawn') {
+      this.pups.reactLife('yawn');
+      audio.playSfx('yawn', { volume: 0.6, pan: this.pupsPan() });
+    } else if (kind === 'murmur') {
+      this.pups.reactLife('murmur');
+      audio.playSfx('murmur', { volume: 0.5, pan: this.pupsPan() });
+    } else {
+      this.pups.reactLife('squint');
+      audio.playSfx('coo', { volume: 0.36, pitch: 1.1, pan: this.pupsPan() });
+    }
+  }
+
+  private updateTuckAndBlanket(dt: number): void {
+    this.tuckRitual.update(dt, this.progress.asleep);
+    this.blanket.update(this.tuckRitual.progress, this.visualTime, this.tuckRitual.pulse);
   }
 
   private closeNote(): void {
@@ -1253,6 +1357,8 @@ export class Game {
     if (this.progress.asleep) {
       if (this.epilogue && this.isAtExitDoor() && this.aimsAtExitDoor()) {
         this.leaveThroughDoor();
+      } else if (this.pups.isInCradle && this.nearCradle() && this.aimsAtBlanket()) {
+        this.tuckPups();
       }
       return;
     }
@@ -1303,6 +1409,10 @@ export class Game {
     void this.unlockAudio();
     if (this.progress.asleep && this.epilogue && this.isAtExitDoor() && this.aimsAtExitDoor()) {
       this.leaveThroughDoor();
+      return;
+    }
+    if (!this.photoMode && this.progress.asleep && this.pups.isInCradle && this.nearCradle() && this.aimsAtBlanket()) {
+      this.tuckPups();
       return;
     }
     if (this.photoMode || this.progress.asleep) {
@@ -1613,10 +1723,17 @@ export class Game {
   private handleInteract(): void {
     if (this.phase !== 'playing' || this.grab) return;
     if (this.epilogue && this.progress.asleep) {
-      if (this.isAtExitDoor()) this.leaveThroughDoor();
+      if (this.isAtExitDoor()) {
+        this.leaveThroughDoor();
+        return;
+      }
+      if (this.pups.isInCradle && this.nearCradle()) this.tuckPups();
       return;
     }
-    if (this.progress.asleep) return;
+    if (this.progress.asleep) {
+      if (this.pups.isInCradle && this.nearCradle()) this.tuckPups();
+      return;
+    }
     if (this.hoverNote) {
       this.readNote(this.hoverNote.id);
       return;
@@ -1771,8 +1888,8 @@ export class Game {
     this.playerPos.x = resolved.x;
     this.playerPos.z = resolved.z;
     const movedDist = Math.hypot(this.playerPos.x - prevX, this.playerPos.z - prevZ);
-
     const moving = inputLen > 0.06;
+    this.playerMoving = moving && movedDist > 1e-4;
     this.bobAmp = approach(this.bobAmp, moving ? 1 : 0, 7, dt);
     if (moving) this.bobTime += dt * 7.2;
     if (moving && dt > 0 && movedDist > 1e-4) {
@@ -1821,6 +1938,7 @@ export class Game {
       pitch: 0.92 + (Math.random() - 0.5) * 0.06,
       pan: this.stepSide * 0.08,
     });
+    this.pups.notifyStep();
   }
 
   private setupTitleCamera(): void {
@@ -1854,6 +1972,8 @@ export class Game {
     const active = this.phase === 'playing' && !this.hud.isModalOpen && !this.hud.isPaused && !this.xrActive;
     const rigs = this.handRigs;
     if (!active) {
+      this.playerMoving = false;
+      this.tuckAim = false;
       for (const rig of rigs) rig.root.visible = false;
       this.hud.setPointerVisible(false);
       this.hud.setHoverLabel(null);
@@ -1865,6 +1985,8 @@ export class Game {
 
     this.updatePlayer(dt);
     if (this.photoMode) {
+      this.playerMoving = false;
+      this.tuckAim = false;
       this.hud.setPointerVisible(false);
       this.hud.setHoverLabel(null);
       this.hoverAnchor = null;
@@ -1900,6 +2022,7 @@ export class Game {
       }
       this.hoverAnchor = null;
       this.hoverNote = null;
+      this.tuckAim = false;
       this.hasHover = false;
       this.hud.setPointer(this.pointerClient.x, this.pointerClient.y, true, this.progress.trust < 25);
       this.hud.setHoverLabel(this.grabLabel(), this.pointerClient.x, this.pointerClient.y);
@@ -1922,6 +2045,7 @@ export class Game {
       allowHover && !asleep && noteHit && this.cameraWorldPos(this._v2).distanceTo(noteHit.mesh.position) < 3.6
         ? noteHit
         : null;
+    this.tuckAim = asleep && this.pups.isInCradle && allowHover && this.nearCradle() && this.aimsAtBlanket();
 
     this.hoverAnchor = hoverPick?.anchor ?? null;
     this.hoverPickDistance = hoverPick?.distance ?? 0;
@@ -1980,13 +2104,22 @@ export class Game {
     }
 
     // Hover ring/label/prompt
-    const onInteractive = !!(hoverPick || hoverNote);
+    const onInteractive = !!(hoverPick || hoverNote || this.tuckAim);
     if (allowHover) {
       this.hud.setPointer(this.pointerClient.x, this.pointerClient.y, onInteractive || this.pointerNdc.lengthSq() > 0, false);
     } else {
       this.hud.setPointerVisible(false);
     }
-    if (hoverNote) {
+    if (this.tuckAim) {
+      const label = this.tuckRitual.covered
+        ? this.touchMode
+          ? 'Поправить одеяло · коснись'
+          : 'Поправить одеяло · [E]'
+        : this.touchMode
+          ? 'Укрыть Пупса одеялом · коснись'
+          : 'Укрыть Пупса одеялом · [E]';
+      this.hud.setHoverLabel(label, this.pointerClient.x, this.pointerClient.y);
+    } else if (hoverNote) {
       const idx = Math.max(0, NOTES.findIndex((n) => n.id === hoverNote.id));
       const noteSuffix = this.touchMode ? ' · коснись' : ' · [E]';
       this.hud.setHoverLabel(`Записка ${['I', 'II', 'III'][idx] ?? ''}${noteSuffix}`, this.pointerClient.x, this.pointerClient.y);
@@ -2016,15 +2149,27 @@ export class Game {
   private updatePrompt(hover: PupsAnchor | null, note: NoteMarker | null, inReach: boolean): void {
     const snap = this.progress.snapshot();
     if (snap.asleep) {
+      const canTuck = this.pups.isInCradle && (this.tuckAim || this.nearCradle());
+      const tuckPrompt = this.tuckRitual.covered
+        ? this.touchMode
+          ? 'Коснись колыбели, чтобы поправить одеяло на Пупсе'
+          : '[E] или клик по колыбели — поправить одеяло'
+        : this.touchMode
+          ? 'Коснись колыбели, чтобы укрыть Пупса одеялом'
+          : '[E] или клик по колыбели — укрыть Пупса одеялом';
       if (this.epilogue) {
         if (this.isAtExitDoor()) {
           this.hud.setPrompt(
             this.touchMode ? 'Коснись двери, чтобы выйти' : '[E] или клик по двери — выйти из подвала',
             'active',
           );
+        } else if (canTuck) {
+          this.hud.setPrompt(tuckPrompt, 'active');
         } else {
           this.hud.setPrompt('Дверь открыта. Подойди к двери, чтобы выйти.', 'active');
         }
+      } else if (canTuck) {
+        this.hud.setPrompt(tuckPrompt, 'active');
       } else {
         this.hud.setPrompt('Пупс уснул. Дверь открыта — можно осмотреться или начать заново.', 'active');
       }
@@ -2406,6 +2551,8 @@ export class Game {
     if (this.phase === 'title' && !this.xrActive) {
       this.updateTitleCamera(this.visualTime);
       this.basement.setLampLevel(0.95);
+      this.playerMoving = false;
+      this.tuckAim = false;
       for (const rig of this.handRigs) rig.root.visible = false;
       this.pups.update(dt);
       this.basement.update(dt, this.visualTime);
@@ -2418,17 +2565,22 @@ export class Game {
         if (!modal) {
           this.updateDesktop(dt);
         } else {
+          this.playerMoving = false;
+          this.tuckAim = false;
           for (const rig of this.handRigs) rig.root.visible = false;
           this.hud.setPointerVisible(false);
           this.hud.setHoverLabel(null);
         }
       } else {
+        this.playerMoving = false;
+        this.tuckAim = false;
         for (const rig of this.handRigs) rig.root.visible = false;
         this.hud.setPointerVisible(false);
         this.hud.setHoverLabel(null);
       }
       this.updateWorld(dt, modal || this.hud.isPaused);
     }
+    if (!this.hud.isPaused) this.updateTuckAndBlanket(dt);
 
     this.updateHud();
     this.updateCinematic();
@@ -2454,6 +2606,7 @@ export class Game {
           this.progress.update(dt);
           if (!this.progress.asleep) this.elapsedRun += dt;
         }
+        this.pups.setCarryMovement(activePlay && this.playerMoving && !this.progress.asleep);
         this.pups.update(dt);
         if (!this.xrActive) this.basement.setCradleHighlight(this.pups.isCarried);
         // Lamp dimming and the ending transition only advance while the game is live.
@@ -2483,6 +2636,25 @@ export class Game {
         this.pups.update(dt);
       }
       this.basement.update(dt, this.visualTime);
+      if (this.phase === 'playing' && !this.hud.isPaused && !this.hud.isModalOpen) {
+        const reaction = this.lifeReactions.update(dt, {
+          asleep: this.progress.asleep,
+          carried: this.pups.isCarried,
+          inCradle: this.pups.isInCradle,
+          lullabyProgress: this.progress.lullabyProgress,
+          lampBrightness: this.basement.lampValue * this.lampFlickerValue(),
+        });
+        if (reaction) this.onLifeReaction(reaction);
+        if (this.progress.asleep) {
+          this.sleepBreathTimer -= dt;
+          if (this.sleepBreathTimer <= 0) {
+            this.sleepBreathTimer = 4.4;
+            audio.playSfx('breath', { volume: 0.22, pan: this.cradlePan() });
+          }
+        } else {
+          this.sleepBreathTimer = 0;
+        }
+      }
       this.updateShake(dt);
       // audio lamp hum follows flicker loosely
       audio.setLampLevel(MathUtils.clamp(this.basement.lampValue, 0, 1));
@@ -2799,6 +2971,7 @@ export class Game {
     // Locomotion: thumbstick on either controller.
     const session = this.renderer.xr.getSession();
     let stickActive = false;
+    let locoMoved = false;
     if (session) {
       for (const source of session.inputSources) {
         const gp = source.gamepad;
@@ -2828,6 +3001,7 @@ export class Game {
         if (!this.progress.asleep && !this.hud.isPaused && dt > 0) {
           const moved = Math.hypot(pos.x - prevX, pos.z - prevZ);
           if (moved > 1e-4) {
+            locoMoved = true;
             this.xrStepAccum += moved;
             if (this.xrStepAccum >= 0.6) {
               this.xrStepAccum %= 0.6;
@@ -2841,6 +3015,7 @@ export class Game {
       }
     }
     if (!stickActive) this.xrStepAccum = 0;
+    this.playerMoving = locoMoved;
 
     let anySelectingHands = false;
     for (let i = 0; i < 2; i += 1) {
@@ -3008,6 +3183,7 @@ export class Game {
   // ─────────────────────────── debug API ───────────────────────────
 
   private projectWorld(v: Vector3): { x: number; y: number; visible: boolean } {
+    // Keep debug projections deterministic even if the next frame is slow.
     this.camera.updateMatrixWorld(true);
     const p = v.clone().project(this.camera);
     return {
@@ -3046,6 +3222,23 @@ export class Game {
         epilogue: this.epilogue,
         exitShown: this.exitShown,
         nearExitDoor: this.isAtExitDoor(),
+        tuck: {
+          covered: this.tuckRitual.covered,
+          progress: this.tuckRitual.progress,
+          count: this.tuckRitual.count,
+          pulse: this.tuckRitual.pulse,
+          aim: this.tuckAim,
+        },
+        life: {
+          last: this.lastLifeReaction,
+          counts: { ...this.lifeCounts },
+          reaction: this.pups.currentReaction,
+          scheduler: {
+            yawn: this.lifeReactions.yawnCount,
+            murmur: this.lifeReactions.murmurCount,
+            lamp: this.lifeReactions.lampCount,
+          },
+        },
         hands: {
           loaded: this.handRigs.every((rig) => rig.assetLoaded),
           usingFallback: this.handsUsingFallback,
@@ -3107,6 +3300,19 @@ export class Game {
       closePause: () => this.closePause(),
       stayAfterEnding: () => this.stayAfterEnding(),
       applyProgressEvent: () => this.processProgressEvents(),
+      triggerLifeReaction: (kind: LifeReactionKind) => this.onLifeReaction(kind),
+      tuckPups: () => this.tuckPups(),
+      sleepInCradle: () => {
+        if (this.phase !== 'playing') return;
+        this.progress.carried = false;
+        this.progress.inCradle = true;
+        this.progress.asleep = true;
+        this.progress.lullabyProgress = 1;
+        this.progress.completed.add('lullaby');
+        if (!this.progress.endingVariant) this.progress.endingVariant = 'warm';
+        this.pups.debugSleepInCradle();
+        this.onSleep();
+      },
     };
     (window as unknown as { __PUPS__?: typeof api }).__PUPS__ = api;
   }
@@ -3135,6 +3341,115 @@ export class Game {
 
   get vrCheckedFlag(): boolean {
     return this.vrChecked;
+  }
+}
+
+/**
+ * Procedural knitted blanket for the cradle. At progress 0 it lies folded near
+ * the foot end; at progress 1 it is pulled up over the doll's body while the
+ * head stays visible. Geometry and plaid vertex colors are generated at runtime.
+ */
+const BLANKET_GRID = { cols: 21, rows: 25, halfWidth: 0.28, zFoot: 0.27, zHead: -0.015, foldedLength: 0.12 } as const;
+
+class CradleBlanket {
+  readonly mesh: Mesh;
+  private readonly geometry: BufferGeometry;
+  private readonly positions: Float32Array;
+  private lastProgress = -1;
+  private lastPulse = -1;
+  private lastTime = -1;
+
+  constructor() {
+    const { cols, rows } = BLANKET_GRID;
+    const positions = new Float32Array(cols * rows * 3);
+    const colors = new Float32Array(cols * rows * 3);
+    const indices: number[] = [];
+    for (let j = 0; j < rows; j += 1) {
+      const v = j / (rows - 1);
+      for (let i = 0; i < cols; i += 1) {
+        const u = i / (cols - 1);
+        const idx = (j * cols + i) * 3;
+        const bandV = Math.sin(v * Math.PI * 6) > 0.72;
+        const bandU = Math.sin(u * Math.PI * 4) > 0.84;
+        const stripe = bandU && bandV;
+        colors[idx] = stripe ? 0.16 : bandV ? 0.2 : 0.3;
+        colors[idx + 1] = stripe ? 0.16 : bandU ? 0.21 : 0.25;
+        colors[idx + 2] = stripe ? 0.17 : bandU ? 0.19 : 0.2;
+      }
+    }
+    for (let j = 0; j < rows - 1; j += 1) {
+      for (let i = 0; i < cols - 1; i += 1) {
+        const a = j * cols + i;
+        const b = a + 1;
+        const c = a + cols;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+    const geo = new BufferGeometry();
+    geo.setAttribute('position', new BufferAttribute(positions, 3));
+    geo.setAttribute('color', new BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    this.geometry = geo;
+    this.positions = positions;
+    const mat = new MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.96,
+      metalness: 0,
+      side: DoubleSide,
+      emissive: 0x120d08,
+      emissiveIntensity: 0.4,
+    });
+    this.mesh = new Mesh(geo, mat);
+    this.mesh.name = 'Cradle_Blanket_Runtime';
+    this.mesh.castShadow = true;
+    this.mesh.receiveShadow = false;
+    this.mesh.frustumCulled = false;
+    this.mesh.position.set(CRADLE.x, CRADLE.bedY, CRADLE.z);
+    this.update(0, 0, 0);
+  }
+
+  update(progress: number, time: number, pulse: number): void {
+    const { cols, rows, halfWidth, zFoot, zHead, foldedLength } = BLANKET_GRID;
+    const p = Math.max(0, Math.min(1, progress));
+    // When the blanket is resting, only refresh the faint ripple at a low rate.
+    if (Math.abs(p - this.lastProgress) < 1e-4 && Math.abs(pulse - this.lastPulse) < 1e-3 && Math.abs(time - this.lastTime) < 0.12) {
+      return;
+    }
+    this.lastProgress = p;
+    this.lastPulse = pulse;
+    this.lastTime = time;
+    const eased = p * p * (3 - 2 * p);
+    const totalLength = zFoot - zHead;
+    const length = foldedLength + (totalLength - foldedLength) * eased;
+    const headZ = zFoot - length;
+    const width = 0.21 + (halfWidth - 0.21) * eased;
+    const pos = this.positions;
+    for (let j = 0; j < rows; j += 1) {
+      const v = j / (rows - 1);
+      const z = zFoot + (headZ - zFoot) * v;
+      const bodyProfile = Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, v * 1.02))), 0.55);
+      for (let i = 0; i < cols; i += 1) {
+        const u = i / (cols - 1);
+        const centered = u * 2 - 1;
+        const side = Math.abs(centered);
+        const dome = Math.pow(Math.cos(side * Math.PI * 0.5), 1.25);
+        const foldPile = (1 - eased) * 0.05 * (0.55 + 0.45 * Math.sin(v * Math.PI * 2 + 0.6)) * (0.7 + 0.3 * dome);
+        const ripple =
+          (0.0045 * Math.sin(v * 9 + time * 0.7 + u * 2.1) + 0.0035 * Math.sin(u * 11 - time * 0.5)) * dome;
+        const pulseLift = pulse * 0.014 * dome * Math.sin(Math.PI * v);
+        const bodyLift = 0.14 * dome * bodyProfile;
+        const edgeDroop = 0.012 * side * side;
+        const y = 0.02 - edgeDroop + bodyLift + foldPile + ripple + pulseLift;
+        const idx = (j * cols + i) * 3;
+        pos[idx] = centered * width;
+        pos[idx + 1] = y;
+        pos[idx + 2] = z;
+      }
+    }
+    const attr = this.geometry.getAttribute('position') as BufferAttribute;
+    attr.needsUpdate = true;
+    this.geometry.computeVertexNormals();
   }
 }
 

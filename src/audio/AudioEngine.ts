@@ -25,7 +25,11 @@ export type SfxName =
   | 'thud'
   | 'success'
   | 'whisper'
-  | 'footstep';
+  | 'footstep'
+  | 'yawn'
+  | 'murmur'
+  | 'tuck'
+  | 'breath';
 
 type AudioCtxCtor = new (options?: AudioContextOptions) => AudioContext;
 
@@ -368,6 +372,18 @@ export class AudioEngine {
           break;
         case 'footstep':
           this.synthFootstep(voice, t, volume, pitch, pan);
+          break;
+        case 'yawn':
+          this.synthYawn(voice, t, volume, pitch, pan);
+          break;
+        case 'murmur':
+          this.synthMurmur(voice, t, volume, pitch, pan);
+          break;
+        case 'tuck':
+          this.synthTuck(voice, t, volume, pitch, pan);
+          break;
+        case 'breath':
+          this.synthBreath(voice, t, volume, pitch, pan);
           break;
       }
       if (voice.endSource) {
@@ -2024,6 +2040,162 @@ export class AudioEngine {
     gritLp.connect(gritEnv);
     gritEnv.connect(out);
     expEnvelope(gritEnv.gain, t, 0.03, 0.006, 0.05);
+  }
+
+  /** Soft sleepy yawn: opening vowel glide with a long breathy exhale. */
+  private synthYawn(v: Voice, t: number, volume: number, pitch: number, pan: number): void {
+    const out = this.sfxOut(v, volume, pan);
+    const dur = 1.55;
+    const f0 = 205 * pitch;
+    const osc = this.voiceOsc(v, 'triangle', f0, t, t + dur + 0.05);
+    const sub = this.voiceOsc(v, 'sine', f0 * 0.5, t, t + dur + 0.05);
+    for (const carrier of [osc, sub]) {
+      const fq = carrier.frequency;
+      const base = carrier === osc ? f0 : f0 * 0.5;
+      fq.setValueAtTime(safeFreq(base * 0.8), t);
+      fq.exponentialRampToValueAtTime(safeFreq(base * 1.12), t + 0.42);
+      fq.exponentialRampToValueAtTime(safeFreq(base * 1.22), t + 0.72);
+      fq.exponentialRampToValueAtTime(safeFreq(base * 0.74), t + 1.42);
+    }
+    const subGain = this.voiceGain(v, 0.35);
+    sub.connect(subGain);
+    const env = this.voiceGain(v, 0);
+    osc.connect(env);
+    subGain.connect(env);
+    const eg = env.gain;
+    eg.setValueAtTime(0.0001, t);
+    eg.exponentialRampToValueAtTime(0.055, t + 0.3);
+    eg.exponentialRampToValueAtTime(0.075, t + 0.72);
+    eg.exponentialRampToValueAtTime(0.032, t + 1.05);
+    eg.exponentialRampToValueAtTime(0.0001, t + 1.48);
+    this.routeVocal(
+      v,
+      env,
+      out,
+      [
+        [540, 2.4, 1],
+        [1120, 3.6, 0.42],
+        [2380, 5, 0.08],
+      ],
+      pitch,
+      0.45,
+      1500,
+    );
+    // Long opening inhale and relaxed sigh.
+    const inhale = this.voiceNoise(v, t, t + 1.5);
+    const inFilter = this.voiceFilter(v, 'bandpass', 760 * pitch, 1.1);
+    inFilter.frequency.setValueAtTime(safeFreq(540 * pitch), t);
+    inFilter.frequency.exponentialRampToValueAtTime(safeFreq(1100 * pitch), t + 0.55);
+    inFilter.frequency.exponentialRampToValueAtTime(safeFreq(520 * pitch), t + 1.35);
+    const inGain = this.voiceGain(v, 0);
+    inhale.connect(inFilter);
+    inFilter.connect(inGain);
+    inGain.connect(out);
+    inGain.gain.setValueAtTime(0.0001, t);
+    inGain.gain.exponentialRampToValueAtTime(0.02, t + 0.42);
+    inGain.gain.exponentialRampToValueAtTime(0.014, t + 0.95);
+    inGain.gain.exponentialRampToValueAtTime(0.0001, t + 1.45);
+  }
+
+  /** Quiet sleepy murmur: two soft vowel syllables. */
+  private synthMurmur(v: Voice, t: number, volume: number, pitch: number, pan: number): void {
+    const out = this.sfxOut(v, volume, pan);
+    const syllables = [
+      { at: 0, dur: 0.34, f: 228 },
+      { at: 0.42, dur: 0.4, f: 205 },
+    ];
+    for (let i = 0; i < syllables.length; i += 1) {
+      const s = syllables[i];
+      const t0 = t + s.at;
+      const f0 = s.f * pitch;
+      const osc = this.voiceOsc(v, 'triangle', f0, t0, t0 + s.dur + 0.06);
+      osc.frequency.setValueAtTime(safeFreq(f0 * 0.92), t0);
+      osc.frequency.exponentialRampToValueAtTime(safeFreq(f0 * 1.05), t0 + s.dur * 0.5);
+      osc.frequency.exponentialRampToValueAtTime(safeFreq(f0 * 0.84), t0 + s.dur);
+      const env = this.voiceGain(v, 0);
+      osc.connect(env);
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.exponentialRampToValueAtTime(0.045, t0 + 0.09);
+      env.gain.exponentialRampToValueAtTime(0.03, t0 + s.dur * 0.55);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + s.dur);
+      this.routeVocal(
+        v,
+        env,
+        out,
+        [
+          [380 + i * 40, 2.6, 1],
+          [880 + i * 60, 4, 0.35],
+          [2200, 5, 0.05],
+        ],
+        pitch,
+        0.35,
+        1200,
+      );
+      const breath = this.voiceNoise(v, t0, t0 + s.dur + 0.05);
+      const bf = this.voiceFilter(v, 'bandpass', 900 * pitch, 1.2);
+      const bg = this.voiceGain(v, 0);
+      breath.connect(bf);
+      bf.connect(bg);
+      bg.connect(out);
+      expEnvelope(bg.gain, t0, 0.01, 0.07, s.dur * 0.8);
+    }
+  }
+
+  /** Blanket pulled up: soft cloth swish plus a gentle settling pat. */
+  private synthTuck(v: Voice, t: number, volume: number, pitch: number, pan: number): void {
+    const out = this.sfxOut(v, volume, pan);
+    const swish = this.voiceNoise(v, t, t + 0.95);
+    const bp = this.voiceFilter(v, 'bandpass', 900 * pitch, 0.9);
+    bp.frequency.setValueAtTime(safeFreq(620 * pitch), t);
+    bp.frequency.exponentialRampToValueAtTime(safeFreq(1650 * pitch), t + 0.35);
+    bp.frequency.exponentialRampToValueAtTime(safeFreq(760 * pitch), t + 0.85);
+    const env = this.voiceGain(v, 0);
+    swish.connect(bp);
+    bp.connect(env);
+    env.connect(out);
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.exponentialRampToValueAtTime(0.075, t + 0.22);
+    env.gain.exponentialRampToValueAtTime(0.05, t + 0.5);
+    env.gain.exponentialRampToValueAtTime(0.0001, t + 0.92);
+    // Second softer fold layer.
+    const fold = this.voiceNoise(v, t + 0.16, t + 0.78);
+    const lp = this.voiceFilter(v, 'lowpass', 520 * pitch, 0.8);
+    const fg = this.voiceGain(v, 0);
+    fold.connect(lp);
+    lp.connect(fg);
+    fg.connect(out);
+    expEnvelope(fg.gain, t + 0.16, 0.04, 0.16, 0.46);
+    // Settling pat on the blanket.
+    const patAt = t + 0.62;
+    const pat = this.voiceOsc(v, 'sine', 92 * pitch, patAt, patAt + 0.28);
+    glide(pat.frequency, patAt, 98 * pitch, 58 * pitch, 0.14);
+    const pg = this.voiceGain(v, 0);
+    pat.connect(pg);
+    pg.connect(out);
+    expEnvelope(pg.gain, patAt, 0.09, 0.012, 0.2);
+  }
+
+  /** Quiet asleep breathing swell (played sparsely by the game). */
+  private synthBreath(v: Voice, t: number, volume: number, pitch: number, pan: number): void {
+    const out = this.sfxOut(v, volume, pan);
+    const inhale = this.voiceNoise(v, t, t + 0.7);
+    const inF = this.voiceFilter(v, 'bandpass', 520 * pitch, 0.9);
+    inF.frequency.setValueAtTime(safeFreq(420 * pitch), t);
+    inF.frequency.exponentialRampToValueAtTime(safeFreq(720 * pitch), t + 0.6);
+    const inG = this.voiceGain(v, 0);
+    inhale.connect(inF);
+    inF.connect(inG);
+    inG.connect(out);
+    expEnvelope(inG.gain, t, 0.03, 0.32, 0.34);
+    const exhale = this.voiceNoise(v, t + 0.78, t + 1.7);
+    const exF = this.voiceFilter(v, 'bandpass', 380 * pitch, 0.8);
+    exF.frequency.setValueAtTime(safeFreq(520 * pitch), t + 0.78);
+    exF.frequency.exponentialRampToValueAtTime(safeFreq(260 * pitch), t + 1.62);
+    const exG = this.voiceGain(v, 0);
+    exhale.connect(exF);
+    exF.connect(exG);
+    exG.connect(out);
+    expEnvelope(exG.gain, t + 0.78, 0.026, 0.3, 0.58);
   }
 
   private synthWhisper(v: Voice, t: number, volume: number, pitch: number, pan: number): void {
