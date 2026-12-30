@@ -54,6 +54,7 @@ export interface NightShiftState {
   pegTaken: boolean;
   clipApplied: boolean;
   knocks: number;
+  knockRhythm: [number, number] | null;
   hushTime: number;
   hushWarning: boolean;
   landingTimer: number;
@@ -103,6 +104,65 @@ export interface NightSceneState {
   boneOwners: number;
   reducedMotion: boolean;
   pupsVisible: boolean;
+}
+
+export interface PeepholeState {
+  active: boolean;
+  stage: 'silence' | 'knocking' | 'ready' | 'intro' | 'task' | 'caught' | 'resolution' | 'done';
+  stageTime: number;
+  totalTime: number;
+  variant: 'warm' | 'bitter';
+  rhythm: [number, number];
+  paused: boolean;
+  viewOpen: boolean;
+  viewMode: 'closed' | 'hall' | 'empty' | 'eye' | 'reverse';
+  mirrorHeld: boolean;
+  rhythmRecorded: boolean;
+  segment: 'obtain' | 'deliver';
+  infiltrateStage: 0 | 1 | 2 | 3;
+  unobservedTime: number;
+  observed: boolean;
+  safeRemaining: number;
+  failures: number;
+  helpShown: boolean;
+  photoVisible: boolean;
+  caughtPhase: 'sleeve' | 'photo' | null;
+  reverseVisible: boolean;
+  checkVisible: boolean;
+  eyeBlink: number;
+  sleevesTied: boolean;
+  resolutionPhase: 'rhythm' | 'who' | 'eye' | 'reverse' | 'knock' | null;
+  title: string;
+  hint: string;
+  subtitle: string;
+  inventory: string;
+  alertText: string;
+  alertRatio: number;
+  actions: Array<'look' | 'close' | 'mirror' | 'record'>;
+  canMove: boolean;
+  canPause: boolean;
+}
+
+export interface PeepholeSceneState {
+  visible: boolean;
+  bootsVisible: boolean;
+  sleeveVisible: boolean;
+  feedVisible: boolean;
+  feedMode: string;
+  feedUpdates: number;
+  mirrorVisible: boolean;
+  photoVisible: boolean;
+  reverseVisible: boolean;
+  checkVisible: boolean;
+  xrVisible: boolean;
+  xrDisplayVisible: boolean;
+  xrButtons: string[];
+  xrPanelText: string;
+  peepholeMarkerVisible: boolean;
+  recorderMarkerVisible: boolean;
+  recorderPosition: [number, number, number];
+  peepholePosition: [number, number, number];
+  sleevesTied: boolean;
 }
 
 export interface PupsState {
@@ -170,6 +230,7 @@ export interface PupsState {
     prompt: string;
     nightReceiptOpen?: boolean;
     nightMode?: boolean;
+    peepholeOpen?: boolean;
   };
   endingShown: boolean;
   epilogue: boolean;
@@ -178,6 +239,8 @@ export interface PupsState {
   hands: { loaded: boolean; usingFallback: boolean };
   nightShift?: NightShiftState;
   nightScene?: NightSceneState;
+  peephole?: PeepholeState;
+  peepholeScene?: PeepholeSceneState;
   xrActive: boolean;
   xrHint?: string;
   tuck?: {
@@ -450,6 +513,7 @@ export async function playNightShiftOutcome(
     if (method === 'button') await page.locator('#night-action-knock').click();
     else await page.keyboard.press('KeyE');
     await waitNightStage(page, 'landing');
+    await completePeepholeArc(page, { method });
     await waitNightStage(page, 'done', 60_000);
   }
   await waitForState(page, (s) => s.hud.exitOpen === true && s.exitShown === true, 20_000);
@@ -636,5 +700,118 @@ export async function restartFromExit(page: Page): Promise<void> {
     page,
     (s) => s.phase === 'playing' && !s.nightShift?.active && !s.hud.exitOpen && s.progress.trust === 40,
     20_000,
+  );
+}
+
+
+// ─────────────────────────── chapter III helpers ───────────────────────────
+
+export async function focusPeepholeDoor(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const api = (window as unknown as {
+      __PUPS__: {
+        teleport: (x: number, z: number, yaw?: number, pitch?: number) => void;
+        lookAt: (x: number, y: number, z: number) => void;
+      };
+    }).__PUPS__;
+    api.teleport(2.55, -2.95);
+    api.lookAt(2.55, 1.15, -3.72);
+  });
+  await waitForAnimationFrames(page, 2);
+  await page.waitForTimeout(150);
+}
+
+export async function focusPeepholeRecorder(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const api = (window as unknown as {
+      __PUPS__: {
+        teleport: (x: number, z: number, yaw?: number, pitch?: number) => void;
+        lookAt: (x: number, y: number, z: number) => void;
+        projectPeepholeTarget: (action: string) => { world?: number[] } | null;
+      };
+    }).__PUPS__;
+    const pos = api.projectPeepholeTarget('record')?.world;
+    api.teleport(1.35, 1.55);
+    if (pos) api.lookAt(pos[0], pos[1], pos[2]);
+  });
+  await waitForAnimationFrames(page, 2);
+  await page.waitForTimeout(150);
+}
+
+export interface PeepholeArcOptions {
+  method?: 'key' | 'button';
+  useTap?: boolean;
+  /** Optional hook called while the reverse landing view/check is on screen. */
+  onReverse?: () => Promise<void>;
+}
+
+/** Complete the embedded chapter III from the peephole hook up to its completion (chapter II landing resumes). */
+export async function completePeepholeArc(page: Page, options: PeepholeArcOptions = {}): Promise<void> {
+  const method = options.method ?? 'key';
+  const act = async (action: 'look' | 'record' | 'mirror'): Promise<void> => {
+    if (method === 'button') {
+      const locator = page.locator(`#peephole-action-${action}`);
+      if (options.useTap) await locator.tap();
+      else await locator.click();
+    } else {
+      await page.keyboard.press('KeyE');
+    }
+    await page.waitForTimeout(120);
+  };
+  await waitForState(
+    page,
+    (s) =>
+      s.peephole?.active === true &&
+      (s.peephole.stage === 'silence' || s.peephole.stage === 'knocking' || s.peephole.stage === 'ready'),
+    30_000,
+  );
+  await waitForState(page, (s) => s.peephole?.stage === 'ready', 45_000);
+  await focusPeepholeDoor(page);
+  await act('look');
+  await waitForState(page, (s) => s.peephole?.stage === 'intro', 15_000);
+  await waitForState(page, (s) => s.peephole?.stage === 'task', 45_000);
+  await focusPeepholeRecorder(page);
+  await act('record');
+  await waitForState(page, (s) => s.peephole?.rhythmRecorded === true, 15_000);
+  await focusPeepholeDoor(page);
+  await act('look');
+  await waitForState(page, (s) => s.peephole?.stage === 'resolution', 15_000);
+  if (options.onReverse) {
+    await waitForState(page, (s) => s.peephole?.resolutionPhase === 'reverse', 30_000);
+    await options.onReverse();
+  }
+  await waitForState(page, (s) => s.peephole?.active === false && s.peephole?.stage === 'done', 60_000);
+}
+
+export async function waitPeepholeStage(page: Page, stage: PeepholeState['stage'], timeout = 45_000): Promise<PupsState> {
+  return waitForState(page, (s, st) => s.peephole?.stage === st, timeout, stage);
+}
+
+/** From chapter II choice, knock three times (rhythm) and wait for chapter III silence. */
+export async function reachPeepholeHook(page: Page, options: NightInputOptions = {}): Promise<void> {
+  const method = options.method ?? 'key';
+  const act = async (target: 'door' | 'knock'): Promise<void> => {
+    if (method === 'button') await page.locator(`#night-action-${target}`).click();
+    else await page.keyboard.press('KeyE');
+    await page.waitForTimeout(120);
+  };
+  await focusNightTarget(page, 'door');
+  await act('door');
+  await waitNightStage(page, 'knocks');
+  await focusNightTarget(page, 'knock');
+  await waitNightTime(page, 0.72);
+  await act('knock');
+  await waitForState(page, (s) => (s.nightShift?.knocks ?? 0) === 1, 15_000);
+  await waitNightTime(page, 0.72);
+  await act('knock');
+  await waitNightStage(page, 'hush');
+  await waitNightStage(page, 'knocks');
+  await waitNightTime(page, 0.2);
+  await act('knock');
+  await waitNightStage(page, 'landing');
+  await waitForState(
+    page,
+    (s) => s.peephole?.active === true && s.peephole.stage === 'silence',
+    30_000,
   );
 }

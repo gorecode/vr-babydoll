@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { getState, waitForState, waitNightStage } from './helpers';
+import { getState, waitForState, waitNightStage, waitNightTime } from './helpers';
 import {
   enableHands,
   endXRSession,
@@ -82,6 +82,16 @@ async function xrButtonWorld(page: import('@playwright/test').Page, target: stri
     return p ? ([p.x, p.y, p.z] as [number, number, number]) : null;
   }, target);
   if (!pos) throw new Error(`XR button not available: ${target}`);
+  return pos;
+}
+
+async function peepXrButtonWorld(page: import('@playwright/test').Page, action: string): Promise<[number, number, number]> {
+  const pos = await page.evaluate((a) => {
+    const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+    const p = g.peepholeScene.xrButtonPosition(a);
+    return p ? ([p.x, p.y, p.z] as [number, number, number]) : null;
+  }, action);
+  if (!pos) throw new Error(`Peephole XR button not available: ${action}`);
   return pos;
 }
 
@@ -302,3 +312,156 @@ test('XR: исход и рестарт в мире, без DOM-экрана вы
   await expect(page.locator('#exit-screen')).toBeHidden();
   expect(errors).toEqual([]);
 });
+
+
+test('XR: глава III — мировые кнопки, луч и щипок, смена XR/десктоп сохраняет этап, развязка в мире', async ({ page }) => {
+  test.setTimeout(360_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await bootWithFakeXR(page);
+  await enterXR(page);
+  await sleepAndStartNightInXR(page);
+
+  // Reach the chapter II choice with controller + tracked-hand pinch.
+  await waitNightStage(page, 'receipt', 45_000);
+  await setRig(page, 0, 1.15);
+  await waitXRFrames(page, 2);
+  await aimControllerAtWorld(page, 0, await xrButtonWorld(page, 'receipt'));
+  await select(page, 0);
+  await waitForState(page, (s) => s.nightShift?.receiptOpen === true, 15_000);
+  await waitXRFrames(page, 2);
+  await aimControllerAtWorld(page, 0, await xrButtonWorld(page, 'receipt-close'));
+  await select(page, 0);
+  await waitNightStage(page, 'left');
+  await setRig(page, 0, 0.95);
+  await aimControllerAtWorld(page, 0, await nightTargetWorld(page, 'left-hand'));
+  await select(page, 0);
+  await waitNightStage(page, 'peg');
+  await setRig(page, -2.1, -1.0);
+  await enableHands(page, 1);
+  await waitXRFrames(page, 2);
+  await pinchAtWorld(page, 1, await nightTargetWorld(page, 'peg'));
+  await waitNightStage(page, 'clip');
+  await setRig(page, -0.2, 0.9);
+  await aimControllerAtWorld(page, 0, await nightTargetWorld(page, 'left-cuff'));
+  await select(page, 0);
+  await waitNightStage(page, 'right');
+  await setRig(page, 0.2, 0.9);
+  await aimControllerAtWorld(page, 0, await nightTargetWorld(page, 'right-hand'));
+  await select(page, 0);
+  await waitNightStage(page, 'audit');
+  await waitNightStage(page, 'choice', 35_000);
+
+  // Three knocks from choice to the chapter III hook.
+  await setRig(page, 2.55, -2.95);
+  await waitXRFrames(page, 2);
+  await aimControllerAtWorld(page, 0, await xrButtonWorld(page, 'door'));
+  await select(page, 0);
+  await waitNightStage(page, 'knocks');
+  for (let i = 0; i < 3; i += 1) {
+    await waitXRFrames(page, 2);
+    await aimControllerAtWorld(page, 0, await xrButtonWorld(page, 'knock'));
+    await waitNightTime(page, i === 0 ? 0.72 : i === 1 ? 0.72 : 0.2);
+    await select(page, 0);
+    if (i === 0) await waitForState(page, (s) => (s.nightShift?.knocks ?? 0) === 1, 15_000);
+    else if (i === 1) await waitNightStage(page, 'hush');
+    else await waitNightStage(page, 'landing');
+    if (i === 1) {
+      await waitNightStage(page, 'knocks');
+    }
+  }
+  await waitForState(page, (s) => s.peephole?.active === true && s.peephole.stage === 'silence', 30_000);
+  await waitPeepholeReadyInXR(page);
+
+  // XR world UI for chapter III: button and panel; exiting XR preserves the peephole stage and HUD.
+  let state = await getState(page);
+  expect(state.peepholeScene?.xrVisible).toBe(true);
+  expect(state.peepholeScene?.xrButtons).toContain('Посмотреть');
+  expect(state.peepholeScene?.xrPanelText).toContain('КТО ТАМ? — Я');
+  await endXRSession(page);
+  state = await waitForState(
+    page,
+    (s) => !s.xrActive && s.peephole?.active === true && s.peephole?.stage === 'ready' && s.hud.peepholeOpen === true,
+    20_000,
+  );
+  await expect(page.locator('#peephole-action-look')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await waitForState(page, (s) => s.hud.pauseOpen === true, 10_000);
+  await page.click('#btn-pause-vr');
+  await waitForState(page, (s) => s.xrActive === true, 15_000);
+  await waitXRFrames(page, 2);
+  await page.evaluate(() => {
+    (window as unknown as { __PUPS_GAME__: { __xrSkipRender: boolean } }).__PUPS_GAME__.__xrSkipRender = true;
+  });
+  await waitXRFrames(page, 2);
+
+  // Controller ray opens the peephole feed in the world display plane.
+  await setRig(page, 2.55, -2.95);
+  await waitXRFrames(page, 2);
+  await aimControllerAtWorld(page, 0, await peepXrButtonWorld(page, 'look'));
+  await select(page, 0);
+  await waitForState(page, (s) => s.peephole?.stage === 'intro' && s.peephole?.viewMode === 'hall', 15_000);
+  await waitXRFrames(page, 2);
+  state = await getState(page);
+  expect(state.peepholeScene?.xrDisplayVisible).toBe(true);
+  expect(state.peepholeScene?.feedMode).toBe('hall');
+  expect(state.peepholeScene?.xrPanelText).toContain('32 МАЯ');
+  expect(state.peepholeScene?.xrPanelText).toContain('НЕ ОТКРЫВАЙТЕ СЕБЕ. САМИ ОТКРОЮТ');
+  await waitForState(page, (s) => s.peephole?.stage === 'task', 45_000);
+  await waitXRFrames(page, 2);
+
+  // At the recorder: tracked-hand pinch toggles the mirror; controller ray records the knock.
+  await setRig(page, 1.35, 1.6);
+  await waitXRFrames(page, 2);
+  state = await getState(page);
+  expect(state.peepholeScene?.xrButtons).toEqual(expect.arrayContaining(['Записать свой стук', 'Посмотреть', 'Зеркальце']));
+  await pinchAtWorld(page, 1, await peepXrButtonWorld(page, 'mirror'));
+  await waitForState(page, (s) => s.peephole?.mirrorHeld === true, 15_000);
+  await waitXRFrames(page, 2);
+  state = await getState(page);
+  expect(state.peepholeScene?.xrDisplayVisible).toBe(true);
+  expect(state.peepholeScene?.xrButtons).toContain('Опустить зеркальце');
+  await pinchAtWorld(page, 1, await peepXrButtonWorld(page, 'mirror'));
+  await waitForState(page, (s) => s.peephole?.mirrorHeld === false, 15_000);
+  await waitXRFrames(page, 2);
+  await aimControllerAtWorld(page, 0, await peepXrButtonWorld(page, 'record'));
+  await select(page, 0);
+  await waitForState(page, (s) => s.peephole?.rhythmRecorded === true && s.peephole?.segment === 'deliver', 15_000);
+  await waitXRFrames(page, 2);
+  state = await getState(page);
+  expect(state.peepholeScene?.xrButtons).not.toContain('Записать свой стук');
+  expect(state.peepholeScene?.xrButtons).toContain('Посмотреть');
+
+  // Return to the door, look again: resolution runs in world (feed eye, reverse/check in panel).
+  await setRig(page, 2.55, -2.95);
+  await waitXRFrames(page, 2);
+  await aimControllerAtWorld(page, 0, await peepXrButtonWorld(page, 'look'));
+  await select(page, 0);
+  await waitForState(page, (s) => s.peephole?.stage === 'resolution', 15_000);
+  await waitForState(page, (s) => s.peephole?.resolutionPhase === 'reverse', 40_000);
+  await waitXRFrames(page, 2);
+  state = await getState(page);
+  expect(state.peepholeScene?.xrDisplayVisible).toBe(true);
+  expect(state.peephole?.viewMode).toBe('reverse');
+  expect(state.peepholeScene?.xrPanelText).toContain('DeepSeek. Выход выполнен. Вышел 1 из 1. В подвале осталось 1 из 1');
+  await waitForState(page, (s) => s.peephole?.active === false && s.peephole?.stage === 'done', 30_000);
+  await waitNightStage(page, 'done', 45_000);
+  state = await waitForState(
+    page,
+    (s) => s.nightShift?.outcome === 'warm' && s.xrActive === true && s.hud.exitOpen === false,
+    20_000,
+  );
+  await waitXRFrames(page, 2);
+  state = await getState(page);
+  expect(state.nightScene?.xrVisible).toBe(true);
+  expect(state.nightScene?.xrButtons).toContain('Начать заново');
+  await expect(page.locator('#exit-screen')).toBeHidden();
+  await endXRSession(page);
+  await waitForState(page, (s) => !s.xrActive && s.hud.exitOpen === true && s.exitShown === true, 20_000);
+  await expect(page.locator('#exit-screen')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+async function waitPeepholeReadyInXR(page: import('@playwright/test').Page): Promise<void> {
+  await waitForState(page, (s) => s.peephole?.stage === 'ready', 45_000);
+}

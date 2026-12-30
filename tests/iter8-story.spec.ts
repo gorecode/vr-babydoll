@@ -217,7 +217,7 @@ test.describe('Итерация 8: история подвала — радио,
   });
 
   test('эпилог: подсказка про дверь, варианты финала с учётом находок и сброс', async ({ page }) => {
-    test.setTimeout(480_000);
+    test.setTimeout(720_000);
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await bootGame(page);

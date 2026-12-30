@@ -4,6 +4,7 @@ import {
   aimAtWorld,
   bootGame,
   bootIntoNightShift,
+  completePeepholeArc,
   focusNightTarget,
   getState,
   lookAtWorld,
@@ -165,6 +166,60 @@ test('полный тёплый прогон от титула обычным в
   await waitNightTime(page, 0.2);
   await pressNightKey(page);
   await waitNightStage(page, 'landing');
+
+  // ── Chapter III via ordinary input: quiet 4th knock hook, peephole, mirror, recorder ──
+  await waitForState(
+    page,
+    (s) => s.peephole?.active === true && s.peephole.stage === 'silence',
+    30_000,
+  );
+  await waitForState(page, (s) => s.peephole?.stage === 'ready', 45_000);
+  await expect(page.locator('#peephole-action-look')).toHaveText('Посмотреть');
+  await pressNightKey(page);
+  await waitForState(page, (s) => s.peephole?.stage === 'intro', 15_000);
+  await expect(page.locator('#peephole-view')).toBeVisible();
+  await expect(page.locator('#peephole-date')).toHaveText('32 МАЯ');
+  await expect(page.locator('#peephole-announcement')).toContainText('НЕ ОТКРЫВАЙТЕ СЕБЕ. САМИ ОТКРОЮТ');
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: 'test-results/peephole-hall-warm.png', animations: 'disabled' });
+  await waitForState(page, (s) => s.peephole?.stage === 'task', 45_000);
+  await expect(page.locator('#peephole-view')).toBeHidden();
+  await expect(page.locator('#objective-title')).toHaveText('Убедитесь, что вы снаружи');
+  await expect(page.locator('#peephole-action-record')).toBeVisible();
+  await expect(page.locator('#peephole-action-mirror')).toBeVisible();
+
+  // Raise the portable mirror, walk to the recorder, lower it and record the knock.
+  await page.locator('#peephole-action-mirror').click();
+  await waitForState(page, (s) => s.peephole?.mirrorHeld === true, 10_000);
+  await expect(page.locator('#peephole-mirror')).toBeVisible();
+  await walkPath(page, [[2.3, 0.9], [1.35, 1.5]], { patrolAware: false });
+  await expect(page.locator('#peephole-action-record')).toBeVisible();
+  await page.locator('#peephole-action-mirror').click();
+  await waitForState(page, (s) => s.peephole?.mirrorHeld === false, 10_000);
+  await pressNightKey(page);
+  await waitForState(page, (s) => s.peephole?.rhythmRecorded === true, 15_000);
+  await expect(page.locator('#objective-hint')).toContainText('Вернись к глазку');
+  await page.locator('#peephole-action-mirror').click();
+  await waitForState(page, (s) => s.peephole?.mirrorHeld === true, 10_000);
+  await walkWithKeys(page, 2.3, 0.9, { patrolAware: false });
+  await walkWithKeys(page, 2.55, -3.05, { tolerance: 0.12, patrolAware: false });
+  await pressNightKey(page);
+  await waitForState(page, (s) => s.peephole?.stage === 'resolution', 15_000);
+  await waitForState(page, (s) => s.peephole?.resolutionPhase === 'who', 20_000);
+  await expect(page.locator('#night-subtitle')).toContainText('Кто там?');
+  await waitForState(page, (s) => s.peephole?.resolutionPhase === 'eye', 15_000);
+  await expect(page.locator('#peephole-view')).toBeVisible();
+  await waitForState(page, (s) => s.peephole?.resolutionPhase === 'reverse', 15_000);
+  await expect(page.locator('#peephole-reverse')).toBeVisible();
+  await expect(page.locator('#peephole-exit-check')).toContainText(
+    'DeepSeek. Выход выполнен. Вышел 1 из 1. В подвале осталось 1 из 1',
+  );
+  await page.screenshot({ path: 'test-results/peephole-reverse-warm.png', animations: 'disabled' });
+  await waitForState(page, (s) => s.peephole?.resolutionPhase === 'knock', 15_000);
+  await expect(page.locator('#night-subtitle')).toContainText('Тихий стук твоим ритмом');
+  await waitForState(page, (s) => s.peephole?.active === false && s.peephole?.stage === 'done', 30_000);
+  await expect(page.locator('#peephole-reverse')).toBeHidden();
+  await expect(page.locator('#objective-title')).toHaveText('Ответный стук');
   await waitForState(page, (s) => (s.nightShift?.landingTimer ?? 0) >= 3.6, 30_000);
   await page.screenshot({ path: 'test-results/night-warm-landing.png', animations: 'disabled' });
   await waitNightStage(page, 'done', 60_000);
@@ -187,6 +242,9 @@ test('полный тёплый прогон от титула обычным в
   const reset = await getState(page);
   expect(reset.hud.exitOpen).toBe(false);
   expect(reset.nightScene?.visible).toBe(false);
+  expect(reset.peephole?.active).toBe(false);
+  expect(reset.peepholeScene?.visible).toBe(false);
+  expect(reset.hud.peepholeOpen).toBe(false);
   expect(reset.hud.nightMode).toBe(false);
   expect(reset.epilogue).toBe(false);
   expect(reset.exitShown).toBe(false);
@@ -303,6 +361,18 @@ test('горькая ветка: перчатка в hush, ковёр, повт�
   await waitNightTime(page, 0.2);
   await pressNightKey(page);
   await waitNightStage(page, 'landing');
+  await completePeepholeArc(page, {
+    onReverse: async () => {
+      await expect(page.locator('#peephole-reverse')).toBeVisible();
+      await expect(page.locator('#peephole-exit-check')).toContainText(
+        'DeepSeek. Выход выполнен. Вышел 1 из 1. В подвале осталось 1 из 1',
+      );
+      await page.screenshot({ path: 'test-results/peephole-reverse-bitter.png', animations: 'disabled' });
+    },
+  });
+  state = await getState(page);
+  expect(state.peephole?.variant).toBe('bitter');
+  expect(state.peephole?.active).toBe(false);
   await waitForState(page, (s) => (s.nightShift?.landingTimer ?? 0) >= 3.8, 30_000);
   state = await getState(page);
   expect(state.nightScene?.portalVisible).toBe(true);
@@ -453,7 +523,7 @@ test.describe('Сенсорная глава II', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
   test('портрет и альбом: кнопки ≥48 px, без перекрытия джойстика, тёплый исход кнопками', async ({ page }) => {
-    test.setTimeout(420_000);
+    test.setTimeout(600_000);
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('/?quality=low&touch=1&autostart=1', { waitUntil: 'domcontentloaded' });
@@ -570,6 +640,17 @@ test.describe('Сенсорная глава II', () => {
     await waitNightTime(page, 0.2);
     await page.locator('#night-action-knock').tap();
     await waitNightStage(page, 'landing');
+    // Chapter III on touch: peek through the peephole, tap record and look again.
+    await waitForState(page, (s) => s.peephole?.active === true, 30_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(500);
+    await waitForState(page, (s) => s.peephole?.stage === 'ready', 45_000);
+    await focusNightTarget(page, 'door');
+    await checkActionLayout();
+    await page.screenshot({ path: 'test-results/night-touch-peephole-portrait.png', animations: 'disabled' });
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.waitForTimeout(500);
+    await completePeepholeArc(page, { method: 'button', useTap: true });
     await waitForState(page, (s) => (s.nightShift?.landingTimer ?? 0) >= 3.4, 30_000);
     await page.screenshot({ path: 'test-results/night-touch-landing-landscape.png', animations: 'disabled' });
     await waitNightStage(page, 'done', 60_000);
