@@ -500,7 +500,7 @@ export class Peephole {
       alertText: alert.text,
       alertRatio: alert.ratio,
       actions: this.actions(),
-      canMove: this.active && this.stage === 'task' && !this.viewOpen && !this.viewOpen,
+      canMove: this.active && this.stage === 'task' && !this.viewOpen,
       canPause: this.active && (this.stage === 'task' && !this.viewOpen || this.stage === 'silence' || this.stage === 'knocking' || this.stage === 'ready'),
     };
   }

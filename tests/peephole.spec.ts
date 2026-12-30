@@ -34,6 +34,17 @@ test.describe('Глава III · КТО ТАМ? — Я', () => {
     await expect(page.locator('#objective-title')).toHaveText('КТО ТАМ? — Я');
     await waitPeepholeStage(page, 'ready', 45_000);
     await expect(page.locator('#peephole-action-look')).toHaveText('Посмотреть');
+    await page.evaluate(() => {
+      const el = document.getElementById('night-subtitle');
+      const seen: string[] = [];
+      (window as unknown as { __seenPeepholeSubtitles: string[] }).__seenPeepholeSubtitles = seen;
+      const record = (): void => {
+        const text = el?.textContent?.trim() ?? '';
+        if (text && !seen.includes(text)) seen.push(text);
+      };
+      record();
+      if (el) new MutationObserver(record).observe(el, { childList: true, characterData: true, subtree: true, attributes: true });
+    });
 
     // Look through the peephole: 4:3 intercom, OSD date/announcement, 8 fps feed, dialogue lines and sleeves.
     await focusPeepholeDoor(page);
@@ -82,6 +93,10 @@ test.describe('Глава III · КТО ТАМ? — Я', () => {
       if (s.peephole?.stage === 'task') break;
       await page.waitForTimeout(120);
     }
+    const observedSubtitles = await page.evaluate(
+      () => (window as unknown as { __seenPeepholeSubtitles?: string[] }).__seenPeepholeSubtitles ?? [],
+    );
+    for (const text of observedSubtitles) seenSubtitles.add(text);
     expect(seenSubtitles.has('Кто там?')).toBe(true);
     expect(seenSubtitles.has('Я.')).toBe(true);
     expect(seenSubtitles.has('А я тогда кто?')).toBe(true);
@@ -204,7 +219,7 @@ test.describe('Глава III · КТО ТАМ? — Я', () => {
     await page.screenshot({ path: 'test-results/peephole-eye.png', animations: 'disabled' });
     await waitForState(page, (s) => s.peephole?.resolutionPhase === 'reverse', 15_000);
     await expect(page.locator('#peephole-reverse')).toBeVisible();
-    await expect(page.locator('#peephole-exit-check')).toContainText(
+    await expect(page.locator('#peephole-exit-check p')).toHaveText(
       'DeepSeek. Выход выполнен. Вышел 1 из 1. В подвале осталось 1 из 1',
     );
     await page.screenshot({ path: 'test-results/peephole-reverse-warm.png', animations: 'disabled' });

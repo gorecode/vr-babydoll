@@ -980,7 +980,7 @@ export class PeepholeScene {
     this.sleeveGroup.visible = false;
     this.xrRoot.visible = false;
     this.xrButtonGroup.visible = false;
-    this.xrButtons = [];
+    this.clearXrButtons();
     this.lastSnapshot = null;
   }
 
@@ -1237,7 +1237,7 @@ export class PeepholeScene {
     }
   }
 
-  private rebuildXrButtons(actions: PeepholeAction[], snapshot: PeepholeSnapshot): void {
+  private clearXrButtons(): void {
     while (this.xrButtonGroup.children.length > 0) {
       const child = this.xrButtonGroup.children[0];
       this.xrButtonGroup.remove(child);
@@ -1248,6 +1248,10 @@ export class PeepholeScene {
       mesh.geometry.dispose();
     }
     this.xrButtons = [];
+  }
+
+  private rebuildXrButtons(actions: PeepholeAction[], snapshot: PeepholeSnapshot): void {
+    this.clearXrButtons();
     const count = actions.length;
     if (count === 0) return;
     const buttonW = count > 1 ? 0.5 : 0.64;

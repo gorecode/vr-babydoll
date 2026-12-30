@@ -1286,7 +1286,7 @@ export class Game {
           const cp = this.peepholeCheckpoints[event.segment];
           if (this.xrActive) {
             this.playerRig.position.set(cp.x, 0, cp.z);
-            this.playerRig.rotation.y = 0;
+            this.playerRig.rotation.y = cp.yaw;
             this.playerRig.updateMatrixWorld(true);
             this.nightXrMove = { x: 0, z: 0 };
           } else {

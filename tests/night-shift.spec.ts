@@ -211,7 +211,7 @@ test('полный тёплый прогон от титула обычным в
   await expect(page.locator('#peephole-view')).toBeVisible();
   await waitForState(page, (s) => s.peephole?.resolutionPhase === 'reverse', 15_000);
   await expect(page.locator('#peephole-reverse')).toBeVisible();
-  await expect(page.locator('#peephole-exit-check')).toContainText(
+  await expect(page.locator('#peephole-exit-check p')).toHaveText(
     'DeepSeek. Выход выполнен. Вышел 1 из 1. В подвале осталось 1 из 1',
   );
   await page.screenshot({ path: 'test-results/peephole-reverse-warm.png', animations: 'disabled' });
