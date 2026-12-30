@@ -29,6 +29,10 @@ import { audio } from '../audio/AudioEngine';
 import { Hud, QualityMode } from '../ui/Hud';
 import { Basement, NoteMarker } from './Basement';
 import { HandRig, HandsAsset, loadHandsAsset, orientHand } from './Hands';
+import { bootProgress, bootText } from './boot';
+import type { LoadProgress } from './loadProgress';
+import { applyLookDelta, isAtExitDoor, MOUSE_LOOK_SENSITIVITY, rayHitsDoorPlane, TOUCH_LOOK_SENSITIVITY } from './navigation';
+import { resolveQuality } from './quality';
 import { GameEvent, GameProgress, LULLABY_SECONDS, NOTES } from './logic';
 import { Pups, PupsAnchor } from './Pups';
 import {
@@ -429,18 +433,21 @@ export class Game {
 
   // ─────────────────────────── init ───────────────────────────
 
+  private reportBoot(stage: Parameters<typeof bootProgress>[0], fraction: number): void {
+    this.hud.setBoot(bootProgress(stage, fraction), bootText(stage, fraction));
+  }
+
   async init(): Promise<void> {
-    this.hud.setBoot(0.08, 'Пробуждаем подвал…');
-    await this.basement.load(`${import.meta.env.BASE_URL}models/basement.glb`);
-    this.hud.setBoot(0.5, 'Распутываем провода и включаем лампу…');
-    await this.pups.load(`${import.meta.env.BASE_URL}models/pups.glb`);
-    this.hud.setBoot(0.86, 'Укладываем Пупса на стол…');
+    this.reportBoot('basement', 0);
+    await this.basement.load(`${import.meta.env.BASE_URL}models/basement.glb`, (f) => this.reportBoot('basement', f));
+    this.reportBoot('pups', 0);
+    await this.pups.load(`${import.meta.env.BASE_URL}models/pups.glb`, (f) => this.reportBoot('pups', f));
     this.pups.setCamera(this.camera);
-    this.hud.setBoot(0.9, 'Примеряем руки…');
-    await this.loadHands();
+    this.reportBoot('hands', 0);
+    await this.loadHands((f) => this.reportBoot('hands', f));
     // Re-apply quality now that the basement lights, dust and shadows exist.
     this.applyQuality();
-    this.hud.setBoot(0.95, 'Последний штрих — пыль в луче света…');
+    this.reportBoot('finish', 1);
 
     // VR capability probe
     try {
@@ -468,9 +475,9 @@ export class Game {
     }
   }
 
-  private async loadHands(): Promise<void> {
+  private async loadHands(onProgress?: LoadProgress): Promise<void> {
     try {
-      this.handsAsset = await loadHandsAsset(`${import.meta.env.BASE_URL}models/hands.glb`);
+      this.handsAsset = await loadHandsAsset(`${import.meta.env.BASE_URL}models/hands.glb`, onProgress);
       const rigs: HandRig[] = [...this.handRigs];
       if (this.xr) {
         for (const grip of this.xr.gripRigs) rigs.push(grip.rig);
@@ -540,8 +547,18 @@ export class Game {
   private loadQualityFromUrl(): void {
     const params = new URLSearchParams(window.location.search);
     const q = params.get('quality');
-    if (q === 'low') this.quality = 'low';
-    else if (q === 'high') this.quality = 'high';
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const decision = resolveQuality(q, {
+      touchMode: this.touchMode,
+      coarsePointer: coarse,
+      smallViewport: window.innerWidth <= 760,
+      deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+    });
+    this.quality = decision.mode;
+    if (decision.reason === 'mobile') {
+      this.highPixelRatio = 1;
+      this.autoScaled = false;
+    }
     if (params.get('adaptive') === '0') this.adaptiveEnabled = false;
   }
 
@@ -867,26 +884,13 @@ export class Game {
 
   /** Player has stayed after the ending and reached the open doorway. */
   private isAtExitDoor(): boolean {
-    if (!this.epilogue || !this.progress.asleep) return false;
-    const centerX = DOOR.hingeX + DOOR.width / 2;
-    return Math.abs(this.playerPos.x - centerX) <= DOOR.width * 0.72 && this.playerPos.z <= -2.92;
+    return isAtExitDoor(this.playerPos.x, this.playerPos.z, this.epilogue, this.progress.asleep);
   }
 
   /** Does the current pointer NDC ray hit the open doorway plane? */
   private aimsAtExitDoor(): boolean {
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const ray = this.raycaster.ray;
-    if (Math.abs(ray.direction.z) < 1e-4) return false;
-    const t = (DOOR.z + 0.08 - ray.origin.z) / ray.direction.z;
-    if (t <= 0 || t > 4.5) return false;
-    const x = ray.origin.x + ray.direction.x * t;
-    const y = ray.origin.y + ray.direction.y * t;
-    return (
-      x >= DOOR.hingeX - 0.12 &&
-      x <= DOOR.hingeX + DOOR.width + 0.12 &&
-      y >= 0.05 &&
-      y <= DOOR.height + 0.12
-    );
+    return rayHitsDoorPlane(this.raycaster.ray.origin, this.raycaster.ray.direction);
   }
 
   private leaveThroughDoor(): void {
@@ -1226,9 +1230,9 @@ export class Game {
       const dy = e.clientY - this.lastLookY;
       this.lastLookX = e.clientX;
       this.lastLookY = e.clientY;
-      const sens = 0.0032;
-      this.yaw -= dx * sens;
-      this.pitch = MathUtils.clamp(this.pitch - dy * sens * 0.9, -1.15, 0.62);
+      const next = applyLookDelta(this.yaw, this.pitch, dx, dy, MOUSE_LOOK_SENSITIVITY);
+      this.yaw = next.yaw;
+      this.pitch = next.pitch;
     }
   }
 
@@ -1372,9 +1376,9 @@ export class Game {
       const dy = e.clientY - this.lastLookY;
       this.lastLookX = e.clientX;
       this.lastLookY = e.clientY;
-      const sens = 0.0042;
-      this.yaw -= dx * sens;
-      this.pitch = MathUtils.clamp(this.pitch - dy * sens * 0.9, -1.15, 0.62);
+      const next = applyLookDelta(this.yaw, this.pitch, dx, dy, TOUCH_LOOK_SENSITIVITY);
+      this.yaw = next.yaw;
+      this.pitch = next.pitch;
     }
   }
 
