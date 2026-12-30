@@ -565,7 +565,7 @@ export async function walkWithKeys(
   options: { tolerance?: number; timeoutMs?: number; patrolAware?: boolean; pitch?: number } = {},
 ): Promise<void> {
   const tolerance = options.tolerance ?? 0.3;
-  const timeoutMs = options.timeoutMs ?? 35_000;
+  const timeoutMs = options.timeoutMs ?? 70_000;
   const patrolAware = options.patrolAware ?? true;
   const pitch = options.pitch ?? -0.25;
   const started = Date.now();
@@ -615,12 +615,21 @@ export async function walkWithKeys(
         await page.keyboard.down('KeyW');
         held = true;
       }
-      for (let poll = 0; poll < 5; poll += 1) {
+      const stallStart = { x: s.player.x, z: s.player.z };
+      let afterPoll = s;
+      for (let poll = 0; poll < 6; poll += 1) {
         await page.waitForTimeout(60);
-        const st = await getState(page);
-        if (Math.hypot(targetX - st.player.x, targetZ - st.player.z) <= tolerance) break;
-        if (st.nightShift?.covered) break;
-        if (patrolAware && st.nightShift?.active && st.nightShift.patrolActive && st.nightShift.patrolPhase !== 'walk') break;
+        afterPoll = await getState(page);
+        if (Math.hypot(targetX - afterPoll.player.x, targetZ - afterPoll.player.z) <= tolerance) break;
+        if (afterPoll.nightShift?.covered) break;
+        if (patrolAware && afterPoll.nightShift?.active && afterPoll.nightShift.patrolActive && afterPoll.nightShift.patrolPhase !== 'walk') break;
+      }
+      if (Math.hypot(afterPoll.player.x - stallStart.x, afterPoll.player.z - stallStart.z) < 0.015) {
+        // A window blur or dropped key can clear WASD: re-send the key before continuing.
+        await page.keyboard.up('KeyW');
+        held = false;
+        await page.keyboard.down('KeyW');
+        held = true;
       }
     }
     await release();

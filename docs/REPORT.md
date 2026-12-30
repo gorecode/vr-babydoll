@@ -3,7 +3,7 @@
 - **Дата:** 30 декабря 2026
 - **Репозиторий:** [gorecode/vr-babydoll](https://github.com/gorecode/vr-babydoll) (публичный)
 - **Живая демка:** [gorecode.github.io/vr-babydoll](https://gorecode.github.io/vr-babydoll/)
-- **Текущая итерация:** завершены 12 итераций Ralph loop; итоги и следующие кандидаты — в [`docs/ITERATIONS.md`](ITERATIONS.md)
+- **Текущая итерация:** завершены 12 итераций Ralph loop; главы II–III подготовлены в драфтах PR #38/#39 (без merge/deploy); итоги — в [`docs/ITERATIONS.md`](ITERATIONS.md)
 - **Лицензия:** MIT
 
 ## 1. Что сдано
@@ -26,6 +26,8 @@
 | Итерация 10 | Повторное ревью «Фантазёра» на `d68e86a` (PR #35): XR room-scale по мировой позиции головы (дверь/колыбель/находки), `XrPanel` с рисунком и расшифровкой плёнки (закрытие триггером/щипком, чтение после автозавершения), единый фильтр XR-подсказок и «Щипок» для рук, reduced-motion без периодического dropout лампы, отложенный `#exit-screen` до `sessionend` | `docs/ITER10_REVIEW_FIXES.md`, `tests/xr-mock.spec.ts`, `tests/iter9-review.spec.ts` |
 | Итерация 11 | Ревью `a15759a` (PR #36): `XrPanel.placeDocument` с проверкой габаритов/стола/комнаты/обзора/окклюзии, `Xr_World_Menu_Hint` перед фактическим взглядом (включая финальное сообщение выхода), `xrSlotPoseReady` отдельно от скрытого луча при закрытии документа | `docs/ITER11_REVIEW_FIXES.md`, `tests/xr-mock.spec.ts` |
 | Итерация 12 | Ревью `639fe07` (PR #37): overlay-fallback XR-панели при отсутствии физического места (`depthTest=false`, `renderOrder=900`, комфортная дистанция по фактическому взгляду), тест `note2` вплотную у стены и с отступом | `docs/ITER12_REVIEW_FIXES.md`, `tests/xr-mock.spec.ts` |
+| Глава II (draft PR #38) | «Тихий час для всех»: ночная смена с ложной победой/допечаткой, уроком и счётом, чек, перчатки/прищепка/постель, патруль 7+1.5+2 с, ковёр/автоторможение, три стука, `hush`, тёплый/горький подъезд, секрет; клоны `hands.glb`, процедурный реквизит/звук, Пупс поверх сна; HUD/XR/touch/фото/пауза; 89 unit на ветке, QA и кадры | `docs/NIGHT_SHIFT_QA.md`, `docs/NIGHT_SHIFT_GDD.md`, `docs/NIGHT_SHIFT_SPEC.md`, `tests/night-shift*.spec.ts` |
+| Глава III (draft PR #39) | «КТО ТАМ? — Я» поверх главы II: ритм из трёх стуков (0.3–2.5 с), 3 с тишины, глазок 4:3/8 fps с двойником в оливковом свитере, диалог, задание «Убедитесь, что вы снаружи», зеркальце/магнитофон, три стадии с подсказками и запасом, поимка→фото 3×4→откат отрезка, помощь после 2 неудач, развязка с глазом/обратной стороной/чеком/тихим стуком; XR-панель/экран/кнопки; 98 unit на стеке, QA и кадры | `docs/PEEPHOLE_QA.md`, `src/game/peephole.ts`, `src/game/peepholeScene.ts`, `tests/peephole.spec.ts`, `tests/night-shift-xr.spec.ts`, `docs/assets/peephole/` |
 | CI/CD | GitHub Actions: typecheck, unit, build, strict asset check, E2E; автодеплой GitHub Pages | `.github/workflows/ci.yml`, `pages.yml` |
 | Документация | README, контракты, отчёты по ассетам/звуку, независимое QA-ревью | `README.md`, `docs/` |
 
