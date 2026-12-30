@@ -503,4 +503,33 @@ describe('NightShift · patrol, failures and timers', () => {
     expect(m.variant).toBe('bitter');
     expect(m.stage).toBe('intro');
   });
+
+  it('records the player knock rhythm across hush with 0.3–2.5 s clamp and passes it to chapter III', () => {
+    const m = toKnocks('warm');
+    expect(m.snapshot().knockRhythm).toBeNull();
+    m.act('knock');
+    advance(m, 0.9);
+    m.act('knock');
+    expect(m.stage).toBe('hush');
+    expect(m.knocks).toBe(2);
+    advance(m, HUSH_SECONDS + 0.01);
+    expect(m.stage).toBe('knocks');
+    m.act('knock');
+    expect(m.stage).toBe('landing');
+    const rhythm = m.snapshot().knockRhythm;
+    expect(rhythm).not.toBeNull();
+    expect(rhythm![0]).toBeCloseTo(0.9, 2);
+    // Hush lasts 2 s, so the second interval is ~2.01 s (inside 0.3–2.5 s).
+    expect(rhythm![1]).toBeGreaterThan(1.9);
+    expect(rhythm![1]).toBeLessThanOrEqual(2.5);
+
+    const fast = toKnocks('bitter');
+    fast.act('knock');
+    advance(fast, KNOCK_MIN_INTERVAL + 0.01);
+    fast.act('knock');
+    advance(fast, HUSH_SECONDS + 6);
+    fast.act('knock');
+    expect(fast.stage).toBe('landing');
+    expect(fast.snapshot().knockRhythm).toEqual([0.61, 2.5]);
+  });
 });

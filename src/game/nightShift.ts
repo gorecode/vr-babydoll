@@ -197,6 +197,8 @@ export interface NightShiftSnapshot {
   pegTaken: boolean;
   clipApplied: boolean;
   knocks: number;
+  /** Two intervals (seconds) between the player's three knocks, clamped 0.3–2.5 s. */
+  knockRhythm: [number, number] | null;
   hushTime: number;
   hushWarning: boolean;
   landingTimer: number;
@@ -318,6 +320,7 @@ export class NightShift {
 
   knocks = 0;
   private lastKnockAt = -100;
+  private knockStamps: number[] = [];
   private hushStartedAt = 0;
   hushTime = 0;
   hushWarning = false;
@@ -407,6 +410,7 @@ export class NightShift {
     this.clipApplied = false;
     this.knocks = 0;
     this.lastKnockAt = -100;
+    this.knockStamps = [];
     this.hushStartedAt = 0;
     this.hushTime = 0;
     this.hushWarning = false;
@@ -604,6 +608,7 @@ export class NightShift {
       pegTaken: this.pegTaken,
       clipApplied: this.clipApplied,
       knocks: this.knocks,
+      knockRhythm: this.currentKnockRhythm(),
       hushTime: this.hushTime,
       hushWarning: warningsActive && !this.covered && this.hushTime >= HUSH_WARN_BEFORE,
       landingTimer: this.landingTimer,
@@ -721,6 +726,7 @@ export class NightShift {
           this.emit({ type: 'choice', path: 'door' });
           this.knocks = 0;
           this.lastKnockAt = -100;
+          this.knockStamps = [];
           this.emit({ type: 'sfx', name: 'error', volume: 0.45 });
           this.setSubtitle('Руки спят. У двери — три стука.', 'info', 2.5);
           this.enterStage('knocks');
@@ -736,6 +742,7 @@ export class NightShift {
           }
           this.knocks = Math.min(3, this.knocks + 1);
           this.lastKnockAt = now;
+          this.knockStamps.push(now);
           this.idleTime = 0;
           this.emit({ type: 'knock', count: this.knocks });
           this.emit({ type: 'sfx', name: `knock-${this.knocks}` as NightSfx, volume: 0.8 });
@@ -1149,6 +1156,15 @@ export class NightShift {
     this.emit({ type: 'sfx', name: outcome === 'secret' ? 'success' : 'door', volume: 0.6 });
     this.emit({ type: 'done', outcome });
     this.setHint('Глава завершена');
+  }
+
+  private currentKnockRhythm(): [number, number] | null {
+    if (this.knockStamps.length < 3) return null;
+    const a = this.knockStamps[this.knockStamps.length - 3];
+    const b = this.knockStamps[this.knockStamps.length - 2];
+    const c = this.knockStamps[this.knockStamps.length - 1];
+    const clamp = (v: number): number => Math.round(Math.min(2.5, Math.max(0.3, v)) * 1000) / 1000;
+    return [clamp(b - a), clamp(c - b)];
   }
 
   /** Called by Game after chapter III finishes in peephole-enabled mode. */
