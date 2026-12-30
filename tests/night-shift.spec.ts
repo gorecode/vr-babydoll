@@ -277,7 +277,6 @@ test('патруль: провал, ковёр, сброс, второй про�
   expect(state.nightScene?.rugVisible).toBe(true);
   await expect(page.locator('#night-action-cover')).toBeVisible();
   await expect(page.locator('#night-subtitle')).toContainText('Вам удобно');
-  await page.screenshot({ path: 'test-results/night-patrol-covered.png', animations: 'disabled' });
 
   // Action clears the rug early and returns to the same stage with a fresh cycle.
   await pressNightKey(page);
@@ -343,7 +342,6 @@ test('горькая ветка: перчатка в hush, ковёр, повт�
   await page.keyboard.down('KeyW');
   let state = await waitForState(page, (s) => s.nightShift?.covered === true, 15_000);
   await page.keyboard.up('KeyW');
-  await page.screenshot({ path: 'test-results/night-bitter-hush-covered.png', animations: 'disabled' });
   expect(state.nightShift?.failures).toBe(1);
   expect(state.nightShift?.knocks).toBe(2);
   expect(state.nightShift?.stage).toBe('hush');
