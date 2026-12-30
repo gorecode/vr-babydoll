@@ -19,6 +19,7 @@ import {
   Vector3,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { LoadProgress, loadGltf } from './loadProgress';
 import { solveTwoBone, TwoBoneSolution } from './ik';
 import {
   CarrySwayPose,
@@ -359,10 +360,10 @@ export class Pups {
     this.camera = camera;
   }
 
-  async load(url: string): Promise<void> {
+  async load(url: string, onProgress?: LoadProgress): Promise<void> {
     try {
       const loader = new GLTFLoader();
-      const gltf = await loader.loadAsync(url);
+      const gltf = await loadGltf(loader, url, onProgress);
       const rig = gltf.scene;
       const seenMaterials = new Set<unknown>();
       rig.traverse((o) => {

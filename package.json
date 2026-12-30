@@ -12,7 +12,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "npm run build && playwright test",
-    "check:assets": "node scripts/check-assets.mjs"
+    "check:assets": "node scripts/check-assets.mjs",
+    "compress:textures": "node scripts/compress-textures.mjs"
   },
   "dependencies": {
     "@fontsource/oswald": "^6.0.1",

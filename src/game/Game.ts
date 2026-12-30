@@ -33,6 +33,10 @@ import { audio } from '../audio/AudioEngine';
 import { Hud, QualityMode } from '../ui/Hud';
 import { Basement, NoteMarker } from './Basement';
 import { HandRig, HandsAsset, loadHandsAsset, orientHand } from './Hands';
+import { bootProgress, bootText } from './boot';
+import type { LoadProgress } from './loadProgress';
+import { applyLookDelta, isAtExitDoor, MOUSE_LOOK_SENSITIVITY, rayHitsDoorPlane, TOUCH_LOOK_SENSITIVITY } from './navigation';
+import { resolveQuality } from './quality';
 import {
   GameEvent,
   GameProgress,
@@ -57,6 +61,11 @@ import {
 } from './world';
 
 type Phase = 'loading' | 'title' | 'playing';
+
+const PHOTO_FOV_DEFAULT = 64;
+const PHOTO_FOV_MIN = 26;
+const PHOTO_FOV_MAX = 72;
+const PHOTO_ZOOM_STEP = 0.035;
 
 interface GrabSession {
   anchorId: string;
@@ -185,6 +194,11 @@ export class Game {
   private vrChecked = false;
   private xrStartFromTitle = false;
   private photoMode = false;
+  private photoFov = PHOTO_FOV_DEFAULT;
+  private photoHandsVisible = false;
+  private photoSaveCount = 0;
+  private lastPhotoFilename = '';
+  private pendingPhotoSave = false;
 
   // player / desktop camera
   private playerPos = new Vector3(SPAWN.x, 0, SPAWN.z);
@@ -429,6 +443,8 @@ export class Game {
       onEndingStay: () => this.stayAfterEnding(),
       onHandModeToggle: () => this.toggleHandMode(),
       onPhotoToggle: () => this.togglePhotoMode(),
+      onPhotoHandsToggle: () => this.togglePhotoHands(),
+      onPhotoSave: () => this.requestPhotoSave(),
     });
     this.hud.setHandMode(this.handMode);
 
@@ -441,18 +457,21 @@ export class Game {
 
   // ─────────────────────────── init ───────────────────────────
 
+  private reportBoot(stage: Parameters<typeof bootProgress>[0], fraction: number): void {
+    this.hud.setBoot(bootProgress(stage, fraction), bootText(stage, fraction));
+  }
+
   async init(): Promise<void> {
-    this.hud.setBoot(0.08, 'Пробуждаем подвал…');
-    await this.basement.load(`${import.meta.env.BASE_URL}models/basement.glb`);
-    this.hud.setBoot(0.5, 'Распутываем провода и включаем лампу…');
-    await this.pups.load(`${import.meta.env.BASE_URL}models/pups.glb`);
-    this.hud.setBoot(0.86, 'Укладываем Пупса на стол…');
+    this.reportBoot('basement', 0);
+    await this.basement.load(`${import.meta.env.BASE_URL}models/basement.glb`, (f) => this.reportBoot('basement', f));
+    this.reportBoot('pups', 0);
+    await this.pups.load(`${import.meta.env.BASE_URL}models/pups.glb`, (f) => this.reportBoot('pups', f));
     this.pups.setCamera(this.camera);
-    this.hud.setBoot(0.9, 'Примеряем руки…');
-    await this.loadHands();
+    this.reportBoot('hands', 0);
+    await this.loadHands((f) => this.reportBoot('hands', f));
     // Re-apply quality now that the basement lights, dust and shadows exist.
     this.applyQuality();
-    this.hud.setBoot(0.95, 'Последний штрих — пыль в луче света…');
+    this.reportBoot('finish', 1);
 
     // VR capability probe
     try {
@@ -480,9 +499,9 @@ export class Game {
     }
   }
 
-  private async loadHands(): Promise<void> {
+  private async loadHands(onProgress?: LoadProgress): Promise<void> {
     try {
-      this.handsAsset = await loadHandsAsset(`${import.meta.env.BASE_URL}models/hands.glb`);
+      this.handsAsset = await loadHandsAsset(`${import.meta.env.BASE_URL}models/hands.glb`, onProgress);
       const rigs: HandRig[] = [...this.handRigs];
       if (this.xr) {
         for (const grip of this.xr.gripRigs) rigs.push(grip.rig);
@@ -518,6 +537,7 @@ export class Game {
       if (e.button === 2) this.endMouseLook();
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     canvas.addEventListener('pointerleave', () => {
       if (!this.grab && !this.looking) {
         this.pointerInside = false;
@@ -551,8 +571,18 @@ export class Game {
   private loadQualityFromUrl(): void {
     const params = new URLSearchParams(window.location.search);
     const q = params.get('quality');
-    if (q === 'low') this.quality = 'low';
-    else if (q === 'high') this.quality = 'high';
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const decision = resolveQuality(q, {
+      touchMode: this.touchMode,
+      coarsePointer: coarse,
+      smallViewport: window.innerWidth <= 760,
+      deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+    });
+    this.quality = decision.mode;
+    if (decision.reason === 'mobile') {
+      this.highPixelRatio = 1;
+      this.autoScaled = false;
+    }
     if (params.get('adaptive') === '0') this.adaptiveEnabled = false;
   }
 
@@ -821,10 +851,14 @@ export class Game {
     this.playerPos.set(SPAWN.x, 0, SPAWN.z);
     this.yaw = SPAWN.yaw;
     this.pitch = SPAWN.pitch;
+    this.photoFov = PHOTO_FOV_DEFAULT;
+    this.photoHandsVisible = false;
+    this.pendingPhotoSave = false;
+    this.hud.setPhotoHandsVisible(false);
     this.playerRig.position.set(this.playerPos.x, 0, this.playerPos.z);
     this.camera.position.set(0, SPAWN.eyeHeight, 0);
     this.camera.quaternion.setFromEuler(this._e1.set(this.pitch, this.yaw, 0, 'YXZ'));
-    this.camera.fov = 64;
+    this.camera.fov = PHOTO_FOV_DEFAULT;
     this.camera.updateProjectionMatrix();
     this.prevGesturePoint.set(0, 0, 0);
     if (this.basement.loaded) {
@@ -884,26 +918,13 @@ export class Game {
 
   /** Player has stayed after the ending and reached the open doorway. */
   private isAtExitDoor(): boolean {
-    if (!this.epilogue || !this.progress.asleep) return false;
-    const centerX = DOOR.hingeX + DOOR.width / 2;
-    return Math.abs(this.playerPos.x - centerX) <= DOOR.width * 0.72 && this.playerPos.z <= -2.92;
+    return isAtExitDoor(this.playerPos.x, this.playerPos.z, this.epilogue, this.progress.asleep);
   }
 
   /** Does the current pointer NDC ray hit the open doorway plane? */
   private aimsAtExitDoor(): boolean {
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const ray = this.raycaster.ray;
-    if (Math.abs(ray.direction.z) < 1e-4) return false;
-    const t = (DOOR.z + 0.08 - ray.origin.z) / ray.direction.z;
-    if (t <= 0 || t > 4.5) return false;
-    const x = ray.origin.x + ray.direction.x * t;
-    const y = ray.origin.y + ray.direction.y * t;
-    return (
-      x >= DOOR.hingeX - 0.12 &&
-      x <= DOOR.hingeX + DOOR.width + 0.12 &&
-      y >= 0.05 &&
-      y <= DOOR.height + 0.12
-    );
+    return rayHitsDoorPlane(this.raycaster.ray.origin, this.raycaster.ray.direction);
   }
 
   private leaveThroughDoor(): void {
@@ -1190,6 +1211,13 @@ export class Game {
   private setPhotoMode(active: boolean): void {
     if (this.photoMode === active) return;
     this.photoMode = active;
+    this.photoFov = PHOTO_FOV_DEFAULT;
+    this.photoHandsVisible = false;
+    this.pendingPhotoSave = false;
+    if (!this.xrActive) {
+      this.camera.fov = PHOTO_FOV_DEFAULT;
+      this.camera.updateProjectionMatrix();
+    }
     if (active) {
       this.hoverAnchor = null;
       this.hoverNote = null;
@@ -1200,7 +1228,64 @@ export class Game {
       this.hud.setPointerVisible(false);
       this.hud.setHoverLabel(null);
     }
+    this.hud.setPhotoHandsVisible(false);
     this.hud.setPhotoMode(active);
+  }
+
+  private onWheel(e: WheelEvent): void {
+    if (!this.photoMode || this.phase !== 'playing' || this.xrActive) return;
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    this.setPhotoFov(this.photoFov + e.deltaY * unit * PHOTO_ZOOM_STEP);
+  }
+
+  private setPhotoFov(fov: number): void {
+    const next = MathUtils.clamp(fov, PHOTO_FOV_MIN, PHOTO_FOV_MAX);
+    if (Math.abs(next - this.photoFov) < 1e-4) return;
+    this.photoFov = next;
+    this.camera.fov = next;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private togglePhotoHands(): void {
+    if (!this.photoMode) return;
+    this.photoHandsVisible = !this.photoHandsVisible;
+    this.hud.setPhotoHandsVisible(this.photoHandsVisible);
+    if (!this.photoHandsVisible) {
+      for (const rig of this.handRigs) rig.root.visible = false;
+    }
+  }
+
+  private requestPhotoSave(): void {
+    if (!this.photoMode || this.phase !== 'playing') return;
+    this.pendingPhotoSave = true;
+  }
+
+  /** Called right after the photo-mode frame was rendered into the canvas. */
+  private savePhotoFrame(): void {
+    const canvas = this.renderer.domElement;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const filename = `pups-photo-${stamp}.png`;
+    const finish = (blob: Blob | null): void => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1200);
+      this.photoSaveCount += 1;
+      this.lastPhotoFilename = filename;
+      this.hud.flashPhotoSaved();
+    };
+    try {
+      canvas.toBlob((blob) => finish(blob), 'image/png');
+    } catch {
+      // canvas capture is best-effort
+    }
   }
 
   private updatePointerFromClient(clientX: number, clientY: number): void {
@@ -1249,9 +1334,9 @@ export class Game {
       const dy = e.clientY - this.lastLookY;
       this.lastLookX = e.clientX;
       this.lastLookY = e.clientY;
-      const sens = 0.0032;
-      this.yaw -= dx * sens;
-      this.pitch = MathUtils.clamp(this.pitch - dy * sens * 0.9, -1.15, 0.62);
+      const next = applyLookDelta(this.yaw, this.pitch, dx, dy, MOUSE_LOOK_SENSITIVITY);
+      this.yaw = next.yaw;
+      this.pitch = next.pitch;
     }
   }
 
@@ -1326,7 +1411,7 @@ export class Game {
       this.leaveThroughDoor();
       return;
     }
-    if (this.progress.asleep && this.pups.isInCradle && this.nearCradle() && this.aimsAtBlanket()) {
+    if (!this.photoMode && this.progress.asleep && this.pups.isInCradle && this.nearCradle() && this.aimsAtBlanket()) {
       this.tuckPups();
       return;
     }
@@ -1401,9 +1486,9 @@ export class Game {
       const dy = e.clientY - this.lastLookY;
       this.lastLookX = e.clientX;
       this.lastLookY = e.clientY;
-      const sens = 0.0042;
-      this.yaw -= dx * sens;
-      this.pitch = MathUtils.clamp(this.pitch - dy * sens * 0.9, -1.15, 0.62);
+      const next = applyLookDelta(this.yaw, this.pitch, dx, dy, TOUCH_LOOK_SENSITIVITY);
+      this.yaw = next.yaw;
+      this.pitch = next.pitch;
     }
   }
 
@@ -1564,7 +1649,16 @@ export class Game {
       return;
     }
     this.keys.add(code);
-    if (this.photoMode) return;
+    if (this.photoMode) {
+      if (code === 'KeyH') {
+        e.preventDefault();
+        this.togglePhotoHands();
+      } else if (code === 'KeyF') {
+        e.preventDefault();
+        this.requestPhotoSave();
+      }
+      return;
+    }
     switch (code) {
       case 'KeyE':
         this.handleInteract();
@@ -1893,12 +1987,19 @@ export class Game {
     if (this.photoMode) {
       this.playerMoving = false;
       this.tuckAim = false;
-      for (const rig of rigs) rig.root.visible = false;
       this.hud.setPointerVisible(false);
       this.hud.setHoverLabel(null);
       this.hoverAnchor = null;
       this.hoverNote = null;
       this.hasHover = false;
+      if (this.photoHandsVisible) {
+        this.updateCameraBasis();
+        for (const rig of rigs) rig.root.visible = true;
+        this._gesturePoint.set(0, 0, 0);
+        this.updateDesktopHands(dt, null, null, this._gesturePoint);
+      } else {
+        for (const rig of rigs) rig.root.visible = false;
+      }
       return;
     }
     this.updateCameraBasis();
@@ -2489,6 +2590,10 @@ export class Game {
       this.renderer.render(this.scene, this.camera);
     } else {
       this.composer.render();
+    }
+    if (this.pendingPhotoSave) {
+      this.pendingPhotoSave = false;
+      this.savePhotoFrame();
     }
     this.samplePerf(rawDt);
   }
@@ -3094,6 +3199,12 @@ export class Game {
         phase: this.phase,
         canVR: this.canVR,
         photoMode: this.photoMode,
+        photo: {
+          fov: this.photoFov,
+          handsVisible: this.photoHandsVisible,
+          saveCount: this.photoSaveCount,
+          lastFilename: this.lastPhotoFilename,
+        },
         quality: this.quality,
         muted: this.muted,
         elapsedRun: this.elapsedRun,
@@ -3158,9 +3269,11 @@ export class Game {
         this.playerPos.set(r.x, 0, r.z);
         this.yaw = yaw;
         this.pitch = pitch;
-        if (this.phase === 'playing' && !this.xrActive) this.updatePlayer(0);
-        this.camera.quaternion.setFromEuler(this._e1.set(this.pitch, this.yaw, 0, 'YXZ'));
-        this.camera.updateMatrixWorld(true);
+        if (this.phase === 'playing' && !this.xrActive) {
+          this.updatePlayer(0);
+          this.playerRig.updateMatrixWorld(true);
+          this.camera.updateMatrixWorld(true);
+        }
         if (this.grab) {
           const newCam = this.cameraWorldPos(new Vector3());
           this.grab.lastTarget.add(newCam.sub(oldCam));
@@ -3172,8 +3285,11 @@ export class Game {
         const dy = y - SPAWN.eyeHeight;
         this.yaw = Math.atan2(-dx, -dz);
         this.pitch = MathUtils.clamp(Math.atan2(dy, Math.hypot(dx, dz)), -1.15, 0.62);
-        this.camera.quaternion.setFromEuler(this._e1.set(this.pitch, this.yaw, 0, 'YXZ'));
-        this.camera.updateMatrixWorld(true);
+        if (this.phase === 'playing' && !this.xrActive) {
+          this.updatePlayer(0);
+          this.playerRig.updateMatrixWorld(true);
+          this.camera.updateMatrixWorld(true);
+        }
       },
       start: () => this.handleStart(),
       restart: () => this.restartRun(),
@@ -3239,6 +3355,9 @@ class CradleBlanket {
   readonly mesh: Mesh;
   private readonly geometry: BufferGeometry;
   private readonly positions: Float32Array;
+  private lastProgress = -1;
+  private lastPulse = -1;
+  private lastTime = -1;
 
   constructor() {
     const { cols, rows } = BLANKET_GRID;
@@ -3293,6 +3412,13 @@ class CradleBlanket {
   update(progress: number, time: number, pulse: number): void {
     const { cols, rows, halfWidth, zFoot, zHead, foldedLength } = BLANKET_GRID;
     const p = Math.max(0, Math.min(1, progress));
+    // When the blanket is resting, only refresh the faint ripple at a low rate.
+    if (Math.abs(p - this.lastProgress) < 1e-4 && Math.abs(pulse - this.lastPulse) < 1e-3 && Math.abs(time - this.lastTime) < 0.12) {
+      return;
+    }
+    this.lastProgress = p;
+    this.lastPulse = pulse;
+    this.lastTime = time;
     const eased = p * p * (3 - 2 * p);
     const totalLength = zFoot - zHead;
     const length = foldedLength + (totalLength - foldedLength) * eased;

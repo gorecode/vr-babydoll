@@ -43,7 +43,7 @@
 
 ## Тесты
 
-- Unit (`npm test`): `src/game/life.test.ts` — `computeGazeAngles`, `computeCarrySway`, `reactionEnvelope`, `LifeReactions` (разреженность, кулдауны, сон, сброс), `TuckRitual` (условия, оседание, повтор, сброс). `AudioEngine.test.ts` расширен новыми SFX. Всего 35 unit-тестов.
+- Unit (`npm test`): `src/game/life.test.ts` — `computeGazeAngles`, `computeCarrySway`, `reactionEnvelope`, `LifeReactions` (разреженность, кулдауны, сон, сброс), `TuckRitual` (условия, оседание, повтор, сброс). `AudioEngine.test.ts` расширен новыми SFX. В ветке 35 unit-тестов этой итерации; после слияния с `main` (загрузчик, качество, навигация) всего 47 unit-тестов.
 - E2E (`tests/iter8-pups-life.spec.ts`, 5 сценариев):
   1. взгляд на камеру на руках + сохранение ручного наклона головы + покачивание при ходьбе с сохранением IK-позы;
   2. зевота/бормотание/реакция на лампу через отладочный триггер, наличие одеяла, видимое дыхание во сне, отказ реакций во сне;

@@ -11,6 +11,7 @@ import {
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { LoadProgress, loadGltf } from './loadProgress';
 
 export type HandSide = 'L' | 'R';
 
@@ -23,8 +24,8 @@ const FAN_SIGN: Record<string, number> = { index: -1, middle: -0.15, ring: 0.45,
 const CURL_GAIN: [number, number, number] = [1.0, 1.22, 0.85];
 
 /** Load the rigged hands GLB built by tools/blender/build_hands.py. */
-export async function loadHandsAsset(url: string): Promise<HandsAsset> {
-  const gltf = await new GLTFLoader().loadAsync(url);
+export async function loadHandsAsset(url: string, onProgress?: LoadProgress): Promise<HandsAsset> {
+  const gltf = await loadGltf(new GLTFLoader(), url, onProgress);
   const scene = gltf.scene;
   scene.traverse((object) => {
     const mesh = object as Mesh;
@@ -36,16 +37,28 @@ export async function loadHandsAsset(url: string): Promise<HandsAsset> {
     for (const material of materials) {
       const mat = material as MeshStandardMaterial;
       if (!mat || !mat.isMeshStandardMaterial) continue;
-      mat.envMapIntensity = 0.6;
-      if (mat.name === 'Hands_Skin_Mat') {
-        mat.emissive.setHex(0x2a1810);
-        mat.emissiveIntensity = 0.30;
-      } else if (mat.name === 'Hands_Nail_Mat') {
-        mat.emissive.setHex(0x1a0d0a);
-        mat.emissiveIntensity = 0.25;
+      mat.envMapIntensity = 0.5;
+      // Self-fill from the albedo map instead of a flat emissive tint: this
+      // reveals texture/crease detail and keeps hands readable at any reach
+      // distance without adding a light to the basement scene.
+      if (mat.map) {
+        mat.emissiveMap = mat.map;
+        if (mat.name === 'Hands_Skin_Mat') {
+          mat.emissive.setHex(0xfff4e8);
+          mat.emissiveIntensity = 0.22;
+        } else if (mat.name === 'Hands_Nail_Mat') {
+          mat.emissive.setHex(0xffffff);
+          mat.emissiveIntensity = 0.20;
+        } else {
+          mat.emissive.setHex(0xffffff);
+          mat.emissiveIntensity = 0.32;
+        }
+      } else if (mat.name === 'Hands_Skin_Mat') {
+        mat.emissive.setHex(0x1a0e08);
+        mat.emissiveIntensity = 0.10;
       } else {
         mat.emissive.setHex(0x14120d);
-        mat.emissiveIntensity = 0.45;
+        mat.emissiveIntensity = 0.18;
       }
       mat.needsUpdate = true;
     }
