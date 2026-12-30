@@ -35,23 +35,26 @@ export function resolveWorldAction(flags: WorldActionFlags): WorldActionKind | n
 export interface ActionHintContext {
   covered?: boolean;
   radioPlaying?: boolean;
+  /** Tracked hands close/pinch instead of pressing a controller trigger. */
+  hands?: boolean;
 }
 
 /** Short world-space hint for the XR menu panel. */
 export function actionHint(action: WorldActionKind | null, ctx: ActionHintContext = {}): string {
+  const prefix = ctx.hands ? 'Щипок' : 'Курок';
   switch (action) {
     case 'exit-door':
-      return 'Курок — выйти из подвала';
+      return `${prefix} — выйти из подвала`;
     case 'tuck':
-      return ctx.covered ? 'Курок — поправить одеяло' : 'Курок — укрыть Пупса одеялом';
+      return `${prefix} — ${ctx.covered ? 'поправить одеяло' : 'укрыть Пупса одеялом'}`;
     case 'drawing':
-      return 'Курок — рассмотреть рисунок';
+      return `${prefix} — рассмотреть рисунок`;
     case 'radio':
-      return ctx.radioPlaying ? 'Курок — остановить запись' : 'Курок — включить запись';
+      return `${prefix} — ${ctx.radioPlaying ? 'остановить запись' : 'включить запись'}`;
     case 'note':
-      return 'Курок — прочитать записку';
+      return `${prefix} — прочитать записку`;
     case 'pups':
-      return 'Курок — взять Пупса';
+      return `${prefix} — взять Пупса`;
     default:
       return '';
   }

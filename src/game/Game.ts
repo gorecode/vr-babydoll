@@ -36,7 +36,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { audio } from '../audio/AudioEngine';
 import { XrPanel } from '../ui/XrPanel';
-import { Hud, QualityMode } from '../ui/Hud';
+import { EndingSummary, Hud, QualityMode } from '../ui/Hud';
 import { Basement, DrawingMarker, NoteMarker, RadioMarker } from './Basement';
 import { actionHint, resolveWorldAction, WorldActionKind, WorldActionFlags } from './actions';
 import { HandRig, HandsAsset, loadHandsAsset, orientHand } from './Hands';
@@ -280,6 +280,7 @@ export class Game {
   } | null = null;
   private epilogue = false;
   private exitShown = false;
+  private pendingExitSummary: EndingSummary | null = null;
 
   // life reactions, breathing and the cradle blanket ritual
   private readonly lifeReactions = new LifeReactions();
@@ -306,6 +307,7 @@ export class Game {
   private muted = false;
   private audioUnlocked = false;
   private lampOverride: number | null = null;
+  private reducedMotionQuery: MediaQueryList | null = null;
 
   // footsteps (desktop/touch and XR locomotion)
   private stepAccum = 0;
@@ -373,6 +375,7 @@ export class Game {
   private readonly _xrV6 = new Vector3();
   private readonly _xrV7 = new Vector3();
   private readonly _xrV8 = new Vector3();
+  private readonly _xrHeadWorld = new Vector3();
   private readonly _xrInfoA: XRPointInfo = {
     point: new Vector3(),
     forward: new Vector3(),
@@ -474,6 +477,7 @@ export class Game {
       onPhotoSave: () => this.requestPhotoSave(),
     });
     this.hud.setHandMode(this.handMode);
+    this.bindReducedMotion();
 
     this.bindInput();
     this.setupXR();
@@ -825,6 +829,7 @@ export class Game {
   private resetRun(): void {
     this.setPhotoMode(false);
     this.stopRadio();
+    this.xr?.panel.close();
     this.progress.reset();
     this.lastTrust = this.progress.trust;
     this.pups.resetAll();
@@ -840,6 +845,7 @@ export class Game {
     this.endingSummary = null;
     this.epilogue = false;
     this.exitShown = false;
+    this.pendingExitSummary = null;
     this.lifeReactions.reset();
     this.tuckRitual.reset();
     this.tuckAim = false;
@@ -1017,6 +1023,7 @@ export class Game {
     this.hoverDrawing = null;
     this.hasHover = false;
     this.stopRadio();
+    this.xr?.panel.close();
     this.setPhotoMode(false);
     this.hud.setEpilogueHint(false);
     this.triggerFlicker(0.5);
@@ -1032,13 +1039,20 @@ export class Game {
       drawingCollected: snap.drawingCollected,
       tucked: this.tuckRitual.covered,
     };
-    this.hud.showExit(summary);
+    if (this.xrActive) {
+      this.pendingExitSummary = summary;
+    } else {
+      this.hud.showExit(summary);
+    }
   }
 
   // ─────────────────────────── cradle blanket & life ───────────────────────────
 
   private playerWorldPos(): { x: number; z: number } {
-    return this.xrActive ? { x: this.playerRig.position.x, z: this.playerRig.position.z } : { x: this.playerPos.x, z: this.playerPos.z };
+    if (!this.xrActive) return { x: this.playerPos.x, z: this.playerPos.z };
+    // Room-scale XR: the viewer's head can sit metres away from the rig origin.
+    this.camera.getWorldPosition(this._xrHeadWorld);
+    return { x: this._xrHeadWorld.x, z: this._xrHeadWorld.z };
   }
 
   private nearCradle(radius = 2.65): boolean {
@@ -1124,7 +1138,7 @@ export class Game {
     audio.playSfx('paper', { volume: 0.8, pan: notePan });
     const index = NOTES.findIndex((n) => n.id === id);
     if (this.xrActive && this.xr) {
-      this.xr.panel.note = note;
+      this.xr.panel.openNote(note);
     } else {
       this.hud.openNote(note, Math.max(0, index));
       this.hasHover = false;
@@ -1144,14 +1158,16 @@ export class Game {
     const pan = this.panForPoint(focus.x, focus.y, focus.z, 0.8);
     this.basement.markDrawingCollected();
     audio.playSfx('paper', { volume: first ? 0.8 : 0.45, pan });
-    if (!this.xrActive) {
+    if (this.xrActive && this.xr) {
+      this.xr.panel.openDrawing(DRAWING);
+    } else {
       this.hud.openDrawing(DRAWING);
-      this.hasHover = false;
-      this.hoverAnchor = null;
-      this.hoverNote = null;
-      this.hoverRadio = null;
-      this.hoverDrawing = null;
     }
+    this.hasHover = false;
+    this.hoverAnchor = null;
+    this.hoverNote = null;
+    this.hoverRadio = null;
+    this.hoverDrawing = null;
     if (first) this.processProgressEvents();
   }
 
@@ -1168,7 +1184,11 @@ export class Game {
     this.triggerFlicker(0.25);
     const focus = this.basement.radioFocus;
     audio.playSfx('paper', { volume: 0.22, pan: this.panForPoint(focus.x, focus.y, focus.z, 0.8) });
-    this.hud.showRadioTranscript(true);
+    if (this.xrActive && this.xr) {
+      this.xr.panel.openRadio(RADIO);
+    } else {
+      this.hud.showRadioTranscript(true);
+    }
     this.processProgressEvents();
   }
 
@@ -1177,12 +1197,18 @@ export class Game {
     audio.stopTape();
     this.basement.setRadioActive(false);
     this.hud.hideRadioTranscript();
+    // Keep an open XR transcript readable after the tape ends or is stopped.
   }
 
   /** Re-open the transcript of an already heard tape without playing audio again. */
   private toggleRadioTranscriptRead(): void {
     if (!this.progress.radioHeard || this.progress.radioPlaying) return;
-    if (this.phase !== 'playing' || this.hud.isModalOpen || this.hud.isPaused || this.xrActive) return;
+    if (this.phase !== 'playing' || this.hud.isModalOpen || this.hud.isPaused) return;
+    if (this.xrActive && this.xr) {
+      if (this.xr.panel.radio) this.xr.panel.close();
+      else this.xr.panel.openRadio(RADIO);
+      return;
+    }
     if (this.hud.isRadioOpen) this.hud.hideRadioTranscript();
     else this.hud.showRadioTranscript(false);
   }
@@ -1190,8 +1216,7 @@ export class Game {
   private nearestNote(): NoteMarker | null {
     let best: NoteMarker | null = null;
     let bestD = 1.7;
-    const px = this.xrActive ? this.playerRig.position.x : this.playerPos.x;
-    const pz = this.xrActive ? this.playerRig.position.z : this.playerPos.z;
+    const { x: px, z: pz } = this.playerWorldPos();
     for (const n of this.basement.notes) {
       if (n.collected) continue;
       const d = Math.hypot(n.mesh.position.x - px, n.mesh.position.z - pz);
@@ -1208,8 +1233,7 @@ export class Game {
     | { kind: 'drawing'; drawing: DrawingMarker }
     | { kind: 'radio'; radio: RadioMarker }
     | null {
-    const px = this.xrActive ? this.playerRig.position.x : this.playerPos.x;
-    const pz = this.xrActive ? this.playerRig.position.z : this.playerPos.z;
+    const { x: px, z: pz } = this.playerWorldPos();
     let best: { kind: 'note'; note: NoteMarker } | { kind: 'drawing'; drawing: DrawingMarker } | { kind: 'radio'; radio: RadioMarker } | null = null;
     let bestScore = 1;
     for (const n of this.basement.notes) {
@@ -1280,6 +1304,18 @@ export class Game {
 
   private prefersReducedMotion(): boolean {
     return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  }
+
+  private bindReducedMotion(): void {
+    const query = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
+    this.reducedMotionQuery = query;
+    if (!query) return;
+    this.basement.setReducedMotion(query.matches);
+    query.addEventListener?.('change', (event) => this.basement.setReducedMotion(event.matches));
+  }
+
+  private syncReducedMotion(): void {
+    if (this.reducedMotionQuery) this.basement.setReducedMotion(this.reducedMotionQuery.matches);
   }
 
   private triggerFlicker(seconds: number): void {
@@ -2873,6 +2909,7 @@ export class Game {
   // ─────────────────────────── frame loop ───────────────────────────
 
   private frame(_timeMs: number): void {
+    this.syncReducedMotion();
     const rawDt = this.clock.getDelta();
     const dt = Math.min(0.05, Math.max(0.0005, rawDt));
     // Real-time delta for media playback (tape) stays independent of the clamped physics step.
@@ -3280,19 +3317,21 @@ export class Game {
       return;
     }
     if (!this.xr) return;
-    if (this.xr.panel.note) {
+    if (this.xr.panel.isOpen) {
       this.setXRHint('');
       return;
     }
     const order = this.xr.selecting !== null ? [this.xr.selecting, this.xr.selecting === 0 ? 1 : 0] : [0, 1];
     let hint = '';
     for (const idx of order) {
+      if (!this.xrSlotReady(idx)) continue;
       const info = this.getXRPoint(idx, idx === 0 ? this._xrInfoA : this._xrInfoB);
       const probe = this.probeXRAction(info);
       if (probe.action) {
         hint = actionHint(probe.action, {
           covered: this.tuckRitual.covered,
           radioPlaying: this.progress.radioPlaying,
+          hands: info.isHands,
         });
         break;
       }
@@ -3352,9 +3391,11 @@ export class Game {
     this.hud.setXRActive(true);
     for (const rig of this.handRigs) rig.root.visible = false;
     if (this.xr) {
+      this.xr.panel.close();
       this.xr.turnReady = true;
       this.xr.selecting = null;
     }
+    this.pendingExitSummary = null;
   }
 
   private onXREnd(): void {
@@ -3368,7 +3409,7 @@ export class Game {
     this.yaw = this.playerRig.rotation.y;
     this.playerRig.rotation.y = 0;
     if (this.xr) {
-      this.xr.panel.note = null;
+      this.xr.panel.close();
       this.xr.panel.mesh.visible = false;
       this.xr.gestureSource = null;
       this.xr.selecting = null;
@@ -3389,7 +3430,13 @@ export class Game {
       this.camera.updateProjectionMatrix();
       this.resizeDesktop();
       this.hud.enterGame(this.canVR, this.progress.completed.size === 0 && !this.progress.asleep);
-      if (this.progress.asleep && !this.endingShown && !this.exitShown) this.showEnding();
+      if (this.exitShown) {
+        const summary = this.pendingExitSummary;
+        this.pendingExitSummary = null;
+        if (summary) this.hud.showExit(summary);
+      } else if (this.progress.asleep && !this.endingShown) {
+        this.showEnding();
+      }
     } else if (this.phase === 'title') {
       this.setupTitleCamera();
       this.resizeDesktop();
@@ -3501,6 +3548,14 @@ export class Game {
     return out;
   }
 
+  /** A slot can only aim or close panels while connected and currently posed. */
+  private xrSlotReady(index: number): boolean {
+    const xr = this.xr;
+    if (!xr || !xr.connected[index]) return false;
+    if (xr.handSpaces[index].visible) return xr.trackedRigs[index].root.visible;
+    return xr.controllers[index].visible && (xr.gripRigs[index].line.visible || xr.selecting === index);
+  }
+
   private updateXR(dt: number): void {
     const xr = this.xr;
     if (!xr) return;
@@ -3518,7 +3573,7 @@ export class Game {
       this.playerMoving = false;
       return;
     }
-    if (!xr.panel.note) {
+    if (!xr.panel.isOpen) {
       for (const source of session.inputSources) {
         const axes = source.gamepad?.axes;
         if (source.handedness !== 'right' || !axes || axes.length < 2) continue;
@@ -3580,7 +3635,7 @@ export class Game {
     this.playerMoving = locoMoved;
 
     let best: { index: number; anchor: PupsAnchor; point: Vector3; distance: number } | null = null;
-    const free = xr.selecting === null && !this.pups.isCarried && !this.progress.asleep && !xr.panel.note;
+    const free = xr.selecting === null && !this.pups.isCarried && !this.progress.asleep && !xr.panel.isOpen;
     for (let i = 0; i < 2; i += 1) {
       const grip = xr.gripRigs[i];
       const tracked = xr.trackedRigs[i];
@@ -3591,7 +3646,7 @@ export class Game {
       }
       tracked.root.visible = hand;
       grip.wrap.visible = !hand && xr.grips[i].visible;
-      grip.line.visible = !hand && xr.selecting !== i && !xr.panel.note;
+      grip.line.visible = !hand && xr.selecting !== i && !xr.panel.isOpen;
       if (!hand) {
         grip.rig.setCurl(xr.selecting === i ? 0.82 : 0.22);
         grip.rig.update(dt);
@@ -3674,11 +3729,11 @@ export class Game {
   private onXRSelectStart(index: number): void {
     const xr = this.xr;
     if (!xr || !this.xrActive || !xr.connected[index] || this.phase !== 'playing' || this.exitShown) return;
-    if (xr.panel.note) {
-      xr.panel.note = null;
+    if (xr.panel.isOpen) {
+      xr.panel.close();
       return;
     }
-    if (!xr.trackedRigs[index].root.visible && !xr.gripRigs[index].line.visible) return;
+    if (!this.xrSlotReady(index)) return;
     // Only one hand can own a grab at a time; ignore the second trigger until release.
     if (xr.selecting !== null) return;
     void this.unlockAudio();

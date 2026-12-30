@@ -298,6 +298,42 @@ test.describe('Итерация 9: исправления по ревью Фан
     });
     expect(normal.shake).toBeGreaterThan(0);
     expect(normal.burst).toBeGreaterThan(0);
+
+    // Reduced motion also removes the periodic deep lamp dropout (not only trigger bursts).
+    const sampleDropout = () =>
+      page.evaluate(() => {
+        const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+        let t = 0;
+        for (; t < 200; t += 0.005) {
+          const slow = Math.sin(t * 0.61 + 0.7) * Math.sin(t * 2.17);
+          const n1 =
+            Math.sin(t * 8.3) * 0.045 +
+            Math.sin(t * 21.7 + 1.3) * 0.02 +
+            Math.sin(t * 1.7) * 0.035;
+          if (slow > 0.78 && Math.sin(t * 39) < -0.85 && n1 > -0.01) break;
+        }
+        g.basement.burst = 0;
+        g.basement.update(0, t);
+        return { t, flicker: g.basement.getDebugState().flicker, reduced: g.basement.reducedMotion as boolean };
+      });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.waitForFunction(
+      () => (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__.basement.reducedMotion === true,
+      null,
+      { timeout: 15_000, polling: 100 },
+    );
+    const reducedDrop = await sampleDropout();
+    expect(reducedDrop.reduced).toBe(true);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.waitForFunction(
+      () => (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__.basement.reducedMotion === false,
+      null,
+      { timeout: 15_000, polling: 100 },
+    );
+    const normalDrop = await sampleDropout();
+    expect(normalDrop.reduced).toBe(false);
+    expect(reducedDrop.flicker).toBeGreaterThan(0.9);
+    expect(reducedDrop.flicker).toBeGreaterThan(normalDrop.flicker + 0.15);
     expect(errors).toEqual([]);
   });
 
