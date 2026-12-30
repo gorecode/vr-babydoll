@@ -29,7 +29,26 @@ export type SfxName =
   | 'yawn'
   | 'murmur'
   | 'tuck'
-  | 'breath';
+  | 'breath'
+  | 'nail'
+  | 'nanny-step'
+  | 'shush'
+  | 'printer'
+  | 'clap'
+  | 'snore'
+  | 'knock-1'
+  | 'knock-2'
+  | 'knock-3'
+  | 'knock-4'
+  | 'error'
+  | 'rug'
+  | 'eye-pop'
+  | 'zip'
+  | 'peephole-click'
+  | 'intercom'
+  | 'click'
+  | 'door-close'
+  | 'bang';
 
 type AudioCtxCtor = new (options?: AudioContextOptions) => AudioContext;
 
@@ -409,6 +428,27 @@ export class AudioEngine {
           break;
         case 'breath':
           this.synthBreath(voice, t, volume, pitch, pan);
+          break;
+        case 'nail':
+        case 'nanny-step':
+        case 'shush':
+        case 'printer':
+        case 'clap':
+        case 'snore':
+        case 'knock-1':
+        case 'knock-2':
+        case 'knock-3':
+        case 'knock-4':
+        case 'error':
+        case 'rug':
+        case 'eye-pop':
+        case 'zip':
+        case 'peephole-click':
+        case 'intercom':
+        case 'click':
+        case 'door-close':
+        case 'bang':
+          this.synthNightSfx(voice, t, volume, pitch, pan, name);
           break;
       }
       if (voice.endSource) {
@@ -2042,6 +2082,154 @@ export class AudioEngine {
       0.28,
       2100,
     );
+  }
+
+  /** Original procedural foley for chapter II/III (no samples, no network). */
+  private synthNightSfx(
+    v: Voice,
+    t: number,
+    volume: number,
+    pitch: number,
+    pan: number,
+    name: SfxName,
+  ): void {
+    const out = this.sfxOut(v, volume, pan);
+    const burst = (
+      at: number,
+      dur: number,
+      center: number,
+      q: number,
+      peak: number,
+      type: BiquadFilterType = 'bandpass',
+      attack = 0.005,
+    ): void => {
+      const noise = this.voiceNoise(v, at, at + dur + 0.02);
+      const filter = this.voiceFilter(v, type, center * pitch, q);
+      const env = this.voiceGain(v, 0);
+      noise.connect(filter);
+      filter.connect(env);
+      env.connect(out);
+      expEnvelope(env.gain, at, peak, attack, dur);
+    };
+    const tone = (
+      at: number,
+      dur: number,
+      from: number,
+      to: number,
+      peak: number,
+      type: OscillatorType = 'sine',
+    ): void => {
+      const osc = this.voiceOsc(v, type, from * pitch, at, at + dur + 0.03);
+      glide(osc.frequency, at, from * pitch, to * pitch, dur);
+      const env = this.voiceGain(v, 0);
+      osc.connect(env);
+      env.connect(out);
+      expEnvelope(env.gain, at, peak, 0.006, dur);
+    };
+    const knock = (at: number, frequency: number, dur: number, peak: number): void => {
+      tone(at, dur, frequency, frequency * 0.55, peak);
+      burst(at, dur * 0.45, frequency * 2.2, 1.1, peak * 0.42, 'lowpass', 0.003);
+    };
+    switch (name) {
+      case 'nail':
+        burst(t, 0.045, 4100, 2.2, 0.16, 'bandpass', 0.002);
+        burst(t + 0.18, 0.06, 3300, 1.5, 0.12, 'bandpass', 0.004);
+        burst(t + 0.42, 0.09, 2600, 1.2, 0.1, 'bandpass', 0.005);
+        break;
+      case 'nanny-step':
+        knock(t, 68, 0.2, 0.24);
+        burst(t + 0.02, 0.12, 520, 0.9, 0.06, 'lowpass', 0.012);
+        break;
+      case 'shush':
+        burst(t, 0.62, 2800, 1.2, 0.15, 'bandpass', 0.08);
+        burst(t + 0.48, 0.5, 3200, 1.4, 0.11, 'bandpass', 0.07);
+        break;
+      case 'printer': {
+        for (let i = 0; i < 13; i += 1) {
+          const at = t + i * 0.07;
+          tone(at, 0.025, 150 + (i % 3) * 18, 120, 0.045, 'square');
+          burst(at, 0.03, 1800 + (i % 2) * 400, 1.5, 0.035, 'bandpass', 0.002);
+        }
+        tone(t + 0.15, 0.85, 46, 42, 0.045, 'sawtooth');
+        break;
+      }
+      case 'clap':
+        burst(t, 0.11, 1400, 0.7, 0.22, 'lowpass', 0.002);
+        burst(t + 0.16, 0.1, 1250, 0.7, 0.17, 'lowpass', 0.002);
+        break;
+      case 'snore': {
+        const osc = this.voiceOsc(v, 'sawtooth', 49 * pitch, t, t + 1.1);
+        const lp = this.voiceFilter(v, 'lowpass', 170 * pitch, 1.1);
+        const env = this.voiceGain(v, 0);
+        const lfo = this.makeOsc('sine', 5.2, t, t + 1.15);
+        const lfoGain = this.makeGain(0.035);
+        this.nodes.add(lfoGain);
+        lfo.connect(lfoGain);
+        lfoGain.connect(env.gain);
+        osc.connect(lp);
+        lp.connect(env);
+        env.connect(out);
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.exponentialRampToValueAtTime(0.12, t + 0.25);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + 1.05);
+        burst(t + 0.08, 0.85, 240, 1.6, 0.06, 'bandpass', 0.2);
+        break;
+      }
+      case 'knock-1':
+        knock(t, 82, 0.2, 0.28);
+        break;
+      case 'knock-2':
+        knock(t, 97, 0.17, 0.26);
+        break;
+      case 'knock-3':
+        knock(t, 71, 0.23, 0.3);
+        break;
+      case 'knock-4':
+        knock(t, 63, 0.28, 0.34);
+        burst(t + 0.08, 0.25, 190, 1.0, 0.08, 'lowpass', 0.02);
+        break;
+      case 'error':
+        tone(t, 0.11, 196, 180, 0.08, 'square');
+        tone(t + 0.13, 0.16, 155, 120, 0.075, 'square');
+        break;
+      case 'rug':
+        burst(t, 0.38, 420, 0.7, 0.16, 'lowpass', 0.04);
+        burst(t + 0.12, 0.32, 1600, 1.1, 0.07, 'bandpass', 0.06);
+        break;
+      case 'eye-pop':
+        tone(t, 0.13, 480, 170, 0.12, 'triangle');
+        burst(t + 0.04, 0.1, 2200, 1.8, 0.07, 'bandpass', 0.003);
+        break;
+      case 'zip':
+        for (let i = 0; i < 8; i += 1) {
+          burst(t + i * 0.035, 0.04, 1800 + i * 160, 2.4, 0.055, 'bandpass', 0.002);
+        }
+        break;
+      case 'peephole-click':
+        burst(t, 0.05, 900, 1.2, 0.18, 'bandpass', 0.003);
+        tone(t + 0.02, 0.12, 180, 110, 0.07, 'sine');
+        burst(t + 0.06, 0.18, 420, 0.9, 0.06, 'lowpass', 0.01);
+        break;
+      case 'intercom':
+        tone(t, 0.16, 660, 660, 0.07, 'square');
+        tone(t + 0.22, 0.26, 440, 440, 0.065, 'square');
+        burst(t, 0.3, 1900, 1.4, 0.025, 'bandpass', 0.03);
+        break;
+      case 'click':
+        burst(t, 0.035, 2500, 2.1, 0.12, 'bandpass', 0.002);
+        tone(t + 0.01, 0.05, 900, 600, 0.025, 'square');
+        break;
+      case 'door-close':
+        knock(t, 58, 0.26, 0.3);
+        burst(t + 0.04, 0.35, 520, 0.8, 0.1, 'lowpass', 0.015);
+        break;
+      case 'bang':
+        knock(t, 46, 0.34, 0.38);
+        burst(t + 0.02, 0.4, 900, 0.8, 0.16, 'lowpass', 0.004);
+        break;
+      default:
+        break;
+    }
   }
 
   private synthPaper(v: Voice, t: number, volume: number, pitch: number, pan: number): void {
