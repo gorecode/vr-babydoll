@@ -39,8 +39,12 @@ export interface PupsState {
   hoverAnchor: string | null;
   hoverNote: string | null;
   grab: { anchorId: string; mode: string; lifted: boolean; handSpeed: number } | null;
-  hud: { noteOpen: boolean; helpOpen: boolean; pauseOpen: boolean; endingOpen: boolean; prompt: string };
+  hud: { noteOpen: boolean; helpOpen: boolean; pauseOpen: boolean; endingOpen: boolean; exitOpen: boolean; prompt: string };
   endingShown: boolean;
+  epilogue: boolean;
+  exitShown: boolean;
+  nearExitDoor: boolean;
+  hands: { loaded: boolean; usingFallback: boolean };
   xrActive: boolean;
 }
 
@@ -84,6 +88,8 @@ export async function bootGame(page: Page, query = '?quality=low&autostart=1'): 
   const state = await getState(page);
   expect(state.pups.usingFallback, 'Pups GLB must be loaded (not the fallback rig)').toBe(false);
   expect(state.basement.usingFallback, 'Basement GLB must be loaded (not the fallback room)').toBe(false);
+  expect(state.hands.usingFallback, 'Hands GLB must be loaded (not a fallback)').toBe(false);
+  expect(state.hands.loaded, 'Hands GLB must contain both rigs').toBe(true);
   await page.waitForTimeout(600);
 }
 

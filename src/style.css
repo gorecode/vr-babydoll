@@ -1402,7 +1402,8 @@ body.touch-mode.photo-mode #btn-photo {
 
 /* ───────────── Ending ───────────── */
 
-#ending-screen {
+#ending-screen,
+#exit-screen {
   background:
     radial-gradient(ellipse 74% 66% at 50% 44%, rgba(8, 9, 6, 0.14) 0%, rgba(6, 7, 5, 0.32) 54%, rgba(4, 5, 4, 0.72) 100%),
     linear-gradient(180deg, rgba(4, 5, 4, 0.22) 0%, rgba(4, 5, 4, 0.4) 58%, rgba(4, 5, 4, 0.62) 100%);
@@ -1421,7 +1422,8 @@ body.touch-mode.photo-mode #btn-photo {
   z-index: 56;
 }
 
-#ending-screen {
+#ending-screen,
+#exit-screen {
   z-index: 58;
 }
 

@@ -110,6 +110,29 @@ if (!basement.exists) {
   console.log(`· basement.glb: ${(basement.bytes / 1048576).toFixed(2)} MB, ${basement.triangles} tris, ${basement.meshes} meshes, ${basement.materials} materials, ${basement.images} images`);
 }
 
+const hands = readGlb('public/models/hands.glb');
+if (!hands.exists) {
+  if (strict) problems.push('public/models/hands.glb: missing');
+  else console.log('· hands.glb: not built yet (skipped)');
+} else if (hands.error) {
+  problems.push(`hands.glb: ${hands.error}`);
+} else {
+  const handBones = [];
+  for (const side of ['R', 'L']) {
+    for (const base of ['forearm', 'hand']) handBones.push(`${base}_${side}`);
+    for (const finger of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
+      for (const joint of ['01', '02', '03']) handBones.push(`${finger}_${joint}_${side}`);
+    }
+  }
+  requireNodes(hands, 'hands.glb', handBones);
+  requireNodes(hands, 'hands.glb', ['Hand_R_Rig', 'Hand_L_Rig', 'Hand_R_Mesh', 'Hand_L_Mesh']);
+  if (hands.skins < 2) problems.push(`hands.glb: expected 2 skins (L and R), got ${hands.skins}`);
+  if (hands.bytes > 8 * 1024 * 1024) problems.push(`hands.glb: too large (${(hands.bytes / 1048576).toFixed(1)} MB > 8 MB)`);
+  if (hands.triangles > 60000) problems.push(`hands.glb: too many triangles (${hands.triangles})`);
+  if (hands.images < 4) problems.push(`hands.glb: expected baked skin/fabric textures, got ${hands.images} images`);
+  console.log(`· hands.glb: ${(hands.bytes / 1048576).toFixed(2)} MB, ${hands.triangles} tris, ${hands.meshes} meshes, ${hands.skins} skins, ${hands.materials} materials, ${hands.images} images`);
+}
+
 if (problems.length) {
   console.error('\nAsset problems:');
   for (const p of problems) console.error('  ✗ ' + p);

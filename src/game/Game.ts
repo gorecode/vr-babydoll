@@ -28,7 +28,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { audio } from '../audio/AudioEngine';
 import { Hud, QualityMode } from '../ui/Hud';
 import { Basement, NoteMarker } from './Basement';
-import { HandRig, orientHand } from './Hands';
+import { HandRig, HandsAsset, loadHandsAsset, orientHand } from './Hands';
 import { GameEvent, GameProgress, LULLABY_SECONDS, NOTES } from './logic';
 import { Pups, PupsAnchor } from './Pups';
 import {
@@ -233,6 +233,12 @@ export class Game {
   private endingCountdown: number | null = null;
   private endingShown = false;
   private endingSummary: { variant: 'warm' | 'bitter'; trust: number; notesRead: number; notesTotal: number; elapsedSeconds: number } | null = null;
+  private epilogue = false;
+  private exitShown = false;
+
+  // rigged Blender hands asset
+  private handsAsset: HandsAsset | null = null;
+  private handsUsingFallback = false;
 
   // quality / audio
   private quality: QualityMode = 'high';
@@ -418,6 +424,8 @@ export class Game {
     await this.pups.load(`${import.meta.env.BASE_URL}models/pups.glb`);
     this.hud.setBoot(0.86, 'Укладываем Пупса на стол…');
     this.pups.setCamera(this.camera);
+    this.hud.setBoot(0.9, 'Примеряем руки…');
+    await this.loadHands();
     // Re-apply quality now that the basement lights, dust and shadows exist.
     this.applyQuality();
     this.hud.setBoot(0.95, 'Последний штрих — пыль в луче света…');
@@ -448,6 +456,26 @@ export class Game {
     }
   }
 
+  private async loadHands(): Promise<void> {
+    try {
+      this.handsAsset = await loadHandsAsset(`${import.meta.env.BASE_URL}models/hands.glb`);
+      const rigs: HandRig[] = [...this.handRigs];
+      if (this.xr) {
+        for (const grip of this.xr.gripRigs) rigs.push(grip.rig);
+        for (const tracked of this.xr.trackedRigs) rigs.push(tracked);
+      }
+      let allOk = rigs.length > 0;
+      for (const rig of rigs) {
+        if (!rig.attachAsset(this.handsAsset)) allOk = false;
+      }
+      this.handsUsingFallback = !allOk;
+      if (!allOk) console.warn('[Hands] hands.glb loaded without the expected rig');
+    } catch (error) {
+      console.warn('[Hands] GLB failed to load:', error);
+      this.handsUsingFallback = true;
+    }
+  }
+
   private bindInput(): void {
     const canvas = this.renderer.domElement;
     window.addEventListener('keydown', (e) => this.onKeyDown(e));
@@ -457,6 +485,14 @@ export class Game {
     window.addEventListener('pointerup', (e) => this.onPointerUp(e));
     window.addEventListener('pointercancel', (e) => this.onPointerCancel(e));
     canvas.addEventListener('pointerdown', (e) => this.onPointerDown(e));
+    // Pointer Events only fire pointerdown for the first pressed button: a
+    // secondary (RMB) press while LMB is held mid-carry arrives as mousedown.
+    canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 2) this.beginMouseLook(e.clientX, e.clientY);
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 2) this.endMouseLook();
+    });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerleave', () => {
       if (!this.grab && !this.looking) {
@@ -718,6 +754,8 @@ export class Game {
     this.endingCountdown = null;
     this.endingShown = false;
     this.endingSummary = null;
+    this.epilogue = false;
+    this.exitShown = false;
     this.grab = null;
     this.hoverAnchor = null;
     this.hoverNote = null;
@@ -739,6 +777,7 @@ export class Game {
     this.activeHand = 'R';
     this.stopMusic();
     this.hud.hideEnding();
+    this.hud.hideExit();
     this.hud.closeNote();
     this.hud.closePause();
     this.hud.closeHelp();
@@ -774,7 +813,7 @@ export class Game {
 
   private openPause(): void {
     if (this.phase !== 'playing') return;
-    if (this.hud.isEndingOpen || this.hud.isNoteOpen || this.hud.isHelpOpen) return;
+    if (this.hud.isEndingOpen || this.hud.isExitOpen || this.hud.isNoteOpen || this.hud.isHelpOpen) return;
     this.setPhotoMode(false);
     // Opening the menu mid-carry lowers the doll gently instead of dropping it.
     if (this.grab) this.cancelGrabSafely();
@@ -794,9 +833,12 @@ export class Game {
   private stayAfterEnding(): void {
     this.hud.hideEnding();
     if (this.phase !== 'playing') return;
+    this.epilogue = true;
+    this.exitShown = false;
     this.setPhotoMode(false);
     this.hud.enterGame(this.canVR, false);
     this.keys.clear();
+    this.looking = false;
     this.resetTouchInput();
     this.grab = null;
     this.hoverAnchor = null;
@@ -804,6 +846,56 @@ export class Game {
     this.activeHand = 'R';
     this.handMode = 'stroke';
     this.hud.setHandMode('stroke');
+  }
+
+  /** Player has stayed after the ending and reached the open doorway. */
+  private isAtExitDoor(): boolean {
+    if (!this.epilogue || !this.progress.asleep) return false;
+    const centerX = DOOR.hingeX + DOOR.width / 2;
+    return Math.abs(this.playerPos.x - centerX) <= DOOR.width * 0.72 && this.playerPos.z <= -2.92;
+  }
+
+  /** Does the current pointer NDC ray hit the open doorway plane? */
+  private aimsAtExitDoor(): boolean {
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const ray = this.raycaster.ray;
+    if (Math.abs(ray.direction.z) < 1e-4) return false;
+    const t = (DOOR.z + 0.08 - ray.origin.z) / ray.direction.z;
+    if (t <= 0 || t > 4.5) return false;
+    const x = ray.origin.x + ray.direction.x * t;
+    const y = ray.origin.y + ray.direction.y * t;
+    return (
+      x >= DOOR.hingeX - 0.12 &&
+      x <= DOOR.hingeX + DOOR.width + 0.12 &&
+      y >= 0.05 &&
+      y <= DOOR.height + 0.12
+    );
+  }
+
+  private leaveThroughDoor(): void {
+    if (this.exitShown || !this.epilogue || !this.progress.asleep) return;
+    this.exitShown = true;
+    this.epilogue = false;
+    this.keys.clear();
+    this.looking = false;
+    this.resetTouchInput();
+    this.grab = null;
+    this.hoverAnchor = null;
+    this.hoverNote = null;
+    this.hasHover = false;
+    this.setPhotoMode(false);
+    this.basement.flickerBurst(0.5);
+    audio.playSfx('door', { volume: 0.9, pan: this.panForPoint(DOOR.x, 1.1, DOOR.z, 0.7) });
+    const summary =
+      this.endingSummary ??
+      {
+        variant: this.progress.endingVariant ?? 'bitter',
+        trust: this.progress.snapshot().trust,
+        notesRead: this.progress.notesRead.size,
+        notesTotal: NOTES.length,
+        elapsedSeconds: this.elapsedRun,
+      };
+    this.hud.showExit(summary);
   }
 
   private closeNote(): void {
@@ -1017,6 +1109,21 @@ export class Game {
     this.pointerInside = clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
   }
 
+  private canLookNow(): boolean {
+    return this.phase === 'playing' && !this.xrActive && !this.hud.isModalOpen && !this.hud.isPaused;
+  }
+
+  private beginMouseLook(clientX: number, clientY: number): void {
+    if (!this.canLookNow()) return;
+    this.looking = true;
+    this.lastLookX = clientX;
+    this.lastLookY = clientY;
+  }
+
+  private endMouseLook(): void {
+    this.looking = false;
+  }
+
   private onPointerMove(e: PointerEvent): void {
     if (e.pointerType !== 'mouse') {
       this.onTouchMove(e);
@@ -1030,6 +1137,9 @@ export class Game {
     );
     this.pointerInside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
     this.hoverFromMouse = this.pointerInside;
+    if (!this.looking && (e.buttons & 2) !== 0) {
+      this.beginMouseLook(e.clientX, e.clientY);
+    }
     if (this.looking) {
       const dx = e.clientX - this.lastLookX;
       const dy = e.clientY - this.lastLookY;
@@ -1046,18 +1156,21 @@ export class Game {
       this.onTouchDown(e);
       return;
     }
-    if (this.phase !== 'playing' || this.xrActive || this.hud.isModalOpen || this.hud.isPaused) return;
-    if (this.progress.asleep) return;
     if (e.button === 2) {
-      this.looking = true;
-      this.lastLookX = e.clientX;
-      this.lastLookY = e.clientY;
+      this.beginMouseLook(e.clientX, e.clientY);
       return;
     }
+    if (!this.canLookNow()) return;
     if (e.button !== 0) return;
     if (this.photoMode) return;
     // refresh pointer position from the event (pointermove may not have fired on touch input)
     this.onPointerMove(e);
+    if (this.progress.asleep) {
+      if (this.epilogue && this.isAtExitDoor() && this.aimsAtExitDoor()) {
+        this.leaveThroughDoor();
+      }
+      return;
+    }
     if (this.grab) return;
     void this.unlockAudio();
     if (this.hoverNote) {
@@ -1086,7 +1199,7 @@ export class Game {
       return;
     }
     if (e.button === 2) {
-      this.looking = false;
+      this.endMouseLook();
       return;
     }
     if (e.button === 0 && this.grab) {
@@ -1098,13 +1211,16 @@ export class Game {
 
   private onTouchDown(e: PointerEvent): void {
     if (this.phase !== 'playing' || this.xrActive || this.hud.isModalOpen || this.hud.isPaused) return;
-    if (this.progress.asleep) return;
     if (this.touchPointerId !== null) return;
     e.preventDefault();
     this.hoverFromMouse = false;
     this.updatePointerFromClient(e.clientX, e.clientY);
     void this.unlockAudio();
-    if (this.photoMode) {
+    if (this.progress.asleep && this.epilogue && this.isAtExitDoor() && this.aimsAtExitDoor()) {
+      this.leaveThroughDoor();
+      return;
+    }
+    if (this.photoMode || this.progress.asleep) {
       try {
         this.renderer.domElement.setPointerCapture(e.pointerId);
       } catch {
@@ -1187,7 +1303,7 @@ export class Game {
       return;
     }
     // A cancelled mouse gesture is an interruption, not an intentional drop.
-    this.looking = false;
+    this.endMouseLook();
     if (this.grab) this.cancelGrabSafely();
   }
 
@@ -1219,7 +1335,7 @@ export class Game {
 
   private onJoystickDown(e: PointerEvent): void {
     if (!this.touchMode) return;
-    if (this.phase !== 'playing' || this.hud.isModalOpen || this.hud.isPaused || this.progress.asleep) return;
+    if (this.phase !== 'playing' || this.hud.isModalOpen || this.hud.isPaused) return;
     if (this.joystickPointerId !== null) return;
     e.preventDefault();
     e.stopPropagation();
@@ -1392,7 +1508,7 @@ export class Game {
       this.closePause();
       return;
     }
-    if (this.hud.isEndingOpen) {
+    if (this.hud.isEndingOpen || this.hud.isExitOpen) {
       return;
     }
     if (this.phase === 'playing' && !this.xrActive) {
@@ -1401,7 +1517,12 @@ export class Game {
   }
 
   private handleInteract(): void {
-    if (this.phase !== 'playing' || this.grab || this.progress.asleep) return;
+    if (this.phase !== 'playing' || this.grab) return;
+    if (this.epilogue && this.progress.asleep) {
+      if (this.isAtExitDoor()) this.leaveThroughDoor();
+      return;
+    }
+    if (this.progress.asleep) return;
     if (this.hoverNote) {
       this.readNote(this.hoverNote.id);
       return;
@@ -1794,7 +1915,18 @@ export class Game {
   private updatePrompt(hover: PupsAnchor | null, note: NoteMarker | null, inReach: boolean): void {
     const snap = this.progress.snapshot();
     if (snap.asleep) {
-      this.hud.setPrompt('Пупс уснул. Дверь открыта — можно осмотреться или начать заново.', 'active');
+      if (this.epilogue) {
+        if (this.isAtExitDoor()) {
+          this.hud.setPrompt(
+            this.touchMode ? 'Коснись двери, чтобы выйти' : '[E] или клик по двери — выйти из подвала',
+            'active',
+          );
+        } else {
+          this.hud.setPrompt('Дверь открыта. Подойди к двери, чтобы выйти.', 'active');
+        }
+      } else {
+        this.hud.setPrompt('Пупс уснул. Дверь открыта — можно осмотреться или начать заново.', 'active');
+      }
       return;
     }
     if (note) {
@@ -2799,6 +2931,13 @@ export class Game {
           : null,
         hud: this.hud.getStateForTests(),
         endingShown: this.endingShown,
+        epilogue: this.epilogue,
+        exitShown: this.exitShown,
+        nearExitDoor: this.isAtExitDoor(),
+        hands: {
+          loaded: this.handRigs.every((rig) => rig.assetLoaded),
+          usingFallback: this.handsUsingFallback,
+        },
         xrActive: this.xrActive,
         touch: {
           mode: this.touchMode,
