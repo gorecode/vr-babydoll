@@ -1,4 +1,4 @@
-import { Camera, CanvasTexture, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, Raycaster, SRGBColorSpace, Vector3 } from 'three';
+import { Camera, CanvasTexture, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, Quaternion, Raycaster, SRGBColorSpace, Vector3 } from 'three';
 import {
   DRAWING,
   DrawingDef,
@@ -52,6 +52,8 @@ export class XrPanel {
   radio: RadioDef | null = null;
   /** The currently shown material, if the panel is reading a note/drawing/transcript. */
   activeDocument: XrPanelDocument | null = null;
+  /** How the current panel is placed: status near the doll, solid world placement or overlay fallback. */
+  placementMode: 'status' | 'world' | 'overlay' = 'status';
 
   constructor(occluderProvider: () => Object3D | null = () => null) {
     this.occluderProvider = occluderProvider;
@@ -126,6 +128,8 @@ export class XrPanel {
         this.placeDocument(camera);
       } else {
         this.activeDocument = null;
+        this.placementMode = 'status';
+        this.setOverlay(false);
         const title = state.asleep ? 'Пупс уснул' : state.objective.title;
         const text = state.asleep ? 'Укрой одеялом или выйди через дверь' : hints[state.objective.id];
         const caption = state.inCradle ? `СОН   ${percent}%` : `ДОВЕРИЕ   ${state.trust}`;
@@ -149,17 +153,27 @@ export class XrPanel {
     this.mesh.scale.set(PANEL_WIDTH_M, this.panelHeightM, 1);
   }
 
+  private setOverlay(overlay: boolean): void {
+    const material = this.mesh.material as MeshBasicMaterial;
+    material.depthTest = !overlay;
+    this.mesh.renderOrder = overlay ? 900 : 0;
+  }
+
   /**
    * Place a document along the viewer's horizontal gaze at a readable height:
    * above the tabletop, inside the room bounds, within the view frustum and
-   * unoccluded by static room geometry. Nearby distances/offsets are tried
-   * before falling back to a room-clamped position.
+   * unoccluded by static room geometry. Nearby distances/offsets are tried.
+   * If there is no physical space (e.g. directly at a wall), fall back to a
+   * comfortable-distance overlay in front of the actual gaze so the document
+   * is still fully readable.
    */
   private placeDocument(camera: Camera): void {
     camera.updateMatrixWorld(true);
-    const forward = new Vector3();
-    camera.getWorldDirection(forward);
-    forward.y = 0;
+    const gaze = new Vector3();
+    camera.getWorldDirection(gaze);
+    if (gaze.lengthSq() < 1e-6) gaze.set(0, 0, -1);
+    gaze.normalize();
+    const forward = new Vector3(gaze.x, 0, gaze.z);
     if (forward.lengthSq() < 1e-5) forward.set(0, 0, -1);
     forward.normalize();
     const upWorld = new Vector3(0, 1, 0);
@@ -174,8 +188,6 @@ export class XrPanel {
     const normal = new Vector3();
     const rightAxis = new Vector3();
     const upAxis = new Vector3();
-    let fallbackRoom: Vector3 | null = null;
-    let fallbackView: Vector3 | null = null;
     const distances = [1.15, 1.0, 1.3, 0.85, 1.45, 0.72, 0.65, 1.6, 0.58];
     const verticalOffsets = [0, -0.12, -0.24, -0.36, -0.48, 0.12, 0.24, 0.36];
     for (const distance of distances) {
@@ -190,30 +202,57 @@ export class XrPanel {
         rightAxis.normalize();
         upAxis.crossVectors(normal, rightAxis).normalize();
         if (!this.fitsInRoom(center, rightAxis, upAxis, halfW, halfH)) continue;
-        if (!fallbackRoom) fallbackRoom = center.clone();
         if (!this.fitsInView(camera, center, rightAxis, upAxis, halfW, halfH)) continue;
-        if (!fallbackView) fallbackView = center.clone();
         if (!this.isOccluded(this.viewer, center, rightAxis, upAxis, halfW, halfH, occluder)) {
+          this.setOverlay(false);
+          this.placementMode = 'world';
           this.mesh.position.copy(center);
           this.mesh.lookAt(this.viewer);
           return;
         }
       }
     }
-    const fallback = fallbackView ?? fallbackRoom;
-    if (fallback) {
-      this.mesh.position.copy(fallback);
-    } else {
-      this.mesh.position.set(this.viewer.x + forward.x * 0.6, baseY, this.viewer.z + forward.z * 0.6);
-      this.mesh.position.x = Math.min(
-        ROOM.maxX - halfW - PANEL_MARGIN_M,
-        Math.max(ROOM.minX + halfW + PANEL_MARGIN_M, this.mesh.position.x),
-      );
-      this.mesh.position.z = Math.min(
-        ROOM.maxZ - halfW - PANEL_MARGIN_M,
-        Math.max(ROOM.minZ + halfW + PANEL_MARGIN_M, this.mesh.position.z),
-      );
+    this.placeOverlay(camera, gaze, upWorld, halfW, halfH);
+  }
+
+  private placeOverlay(
+    camera: Camera,
+    gaze: Vector3,
+    upWorld: Vector3,
+    halfW: number,
+    halfH: number,
+  ): void {
+    const quat = new Quaternion();
+    camera.getWorldQuaternion(quat);
+    const camRight = new Vector3(1, 0, 0).applyQuaternion(quat).normalize();
+    const center = new Vector3();
+    const normal = new Vector3();
+    const rightAxis = new Vector3();
+    const upAxis = new Vector3();
+    const distances = [1.15, 1.0, 0.9, 1.3, 0.75];
+    // Prefer an overlay that fits inside the room, then allow drawing over a wall.
+    for (const insideRoomOnly of [true, false]) {
+      for (const distance of distances) {
+        center.copy(this.viewer).addScaledVector(gaze, distance);
+        normal.copy(this.viewer).sub(center);
+        if (normal.lengthSq() < 1e-6) continue;
+        normal.normalize();
+        rightAxis.crossVectors(upWorld, normal);
+        if (rightAxis.lengthSq() < 1e-6) rightAxis.copy(camRight);
+        rightAxis.normalize();
+        upAxis.crossVectors(normal, rightAxis).normalize();
+        if (insideRoomOnly && !this.fitsInRoom(center, rightAxis, upAxis, halfW, halfH)) continue;
+        if (!this.fitsInView(camera, center, rightAxis, upAxis, halfW, halfH)) continue;
+        this.setOverlay(true);
+        this.placementMode = 'overlay';
+        this.mesh.position.copy(center);
+        this.mesh.lookAt(this.viewer);
+        return;
+      }
     }
+    this.setOverlay(true);
+    this.placementMode = 'overlay';
+    this.mesh.position.copy(this.viewer).addScaledVector(gaze, 1.15);
     this.mesh.lookAt(this.viewer);
   }
 
