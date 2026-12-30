@@ -36,16 +36,28 @@ export async function loadHandsAsset(url: string): Promise<HandsAsset> {
     for (const material of materials) {
       const mat = material as MeshStandardMaterial;
       if (!mat || !mat.isMeshStandardMaterial) continue;
-      mat.envMapIntensity = 0.6;
-      if (mat.name === 'Hands_Skin_Mat') {
-        mat.emissive.setHex(0x2a1810);
-        mat.emissiveIntensity = 0.30;
-      } else if (mat.name === 'Hands_Nail_Mat') {
-        mat.emissive.setHex(0x1a0d0a);
-        mat.emissiveIntensity = 0.25;
+      mat.envMapIntensity = 0.5;
+      // Self-fill from the albedo map instead of a flat emissive tint: this
+      // reveals texture/crease detail and keeps hands readable at any reach
+      // distance without adding a light to the basement scene.
+      if (mat.map) {
+        mat.emissiveMap = mat.map;
+        if (mat.name === 'Hands_Skin_Mat') {
+          mat.emissive.setHex(0xfff4e8);
+          mat.emissiveIntensity = 0.22;
+        } else if (mat.name === 'Hands_Nail_Mat') {
+          mat.emissive.setHex(0xffffff);
+          mat.emissiveIntensity = 0.20;
+        } else {
+          mat.emissive.setHex(0xffffff);
+          mat.emissiveIntensity = 0.32;
+        }
+      } else if (mat.name === 'Hands_Skin_Mat') {
+        mat.emissive.setHex(0x1a0e08);
+        mat.emissiveIntensity = 0.10;
       } else {
         mat.emissive.setHex(0x14120d);
-        mat.emissiveIntensity = 0.45;
+        mat.emissiveIntensity = 0.18;
       }
       mat.needsUpdate = true;
     }
