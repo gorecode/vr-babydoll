@@ -21,7 +21,7 @@ export interface HandsAsset {
 
 const FINGER_NAMES = ['index', 'middle', 'ring', 'pinky'] as const;
 const FAN_SIGN: Record<string, number> = { index: -1, middle: -0.15, ring: 0.45, pinky: 1 };
-const CURL_GAIN: [number, number, number] = [1.0, 1.22, 0.85];
+const CURL_GAIN: [number, number, number] = [0.88, 1.1, 0.7];
 
 /** Load the rigged hands GLB built by tools/blender/build_hands.py. */
 export async function loadHandsAsset(url: string, onProgress?: LoadProgress): Promise<HandsAsset> {
@@ -79,6 +79,10 @@ export class HandRig {
   readonly side: HandSide;
   assetLoaded = false;
 
+  private forearm?: Bone;
+  private palm?: Bone;
+  private readonly elbowRest = new Vector3();
+  private readonly palmRest = new Vector3();
   private readonly sideSign: number;
   private readonly fingerBones: Record<string, [Bone, Bone, Bone]> = {};
   private thumbBones: [Bone, Bone, Bone] | null = null;
@@ -119,7 +123,11 @@ export class HandRig {
     });
 
     const suffix = `_${this.side}`;
-    let allFound = true;
+    this.forearm = bones.get('forearm' + suffix);
+    this.palm = bones.get('hand' + suffix);
+    if (this.forearm) this.elbowRest.copy(this.forearm.position);
+    if (this.palm) this.palmRest.copy(this.palm.position);
+    let allFound = !!this.forearm && !!this.palm;
     for (const name of FINGER_NAMES) {
       const chain: Bone[] = [];
       for (let j = 1; j <= 3; j += 1) {
@@ -147,6 +155,16 @@ export class HandRig {
     return allFound;
   }
 
+  /** Desktop only. Move the end of the sleeve off screen, countering the
+   * parent translation in palm space to preserve the fingertip target. */
+  reachFrom(elbowWorld: Vector3): void {
+    if (!this.forearm || !this.palm) return;
+    const delta = this.root.worldToLocal(_f.copy(elbowWorld)).sub(this.elbowRest);
+    this.forearm.position.copy(this.elbowRest).add(delta);
+    delta.applyQuaternion(_deltaQuat.copy(this.forearm.quaternion).invert());
+    this.palm.position.copy(this.palmRest).sub(delta);
+  }
+
   setCurl(amount: number, spread = 1): void {
     this.targetCurl = Math.min(1, Math.max(0, amount));
     this.spread = Math.min(1, Math.max(0, spread));
@@ -161,11 +179,11 @@ export class HandRig {
     return this.curl;
   }
 
-  update(dt: number): void {
+  update(dt: number, joints?: Record<string, Object3D>): void {
     this.time += dt;
     const speed = 1 - Math.exp(-dt * 16);
     this.curl += (this.targetCurl - this.curl) * speed;
-    this.applyCurl();
+    this.applyCurl(joints);
   }
 
   private applyJoint(bone: Bone, rx: number, ry: number, rz: number): void {
@@ -176,16 +194,17 @@ export class HandRig {
     else bone.quaternion.copy(_deltaQuat);
   }
 
-  private applyCurl(): void {
+  private applyCurl(joints?: Record<string, Object3D>): void {
     const c = this.curl;
     for (let i = 0; i < FINGER_NAMES.length; i += 1) {
       const name = FINGER_NAMES[i];
       const chain = this.fingerBones[name];
       if (!chain) continue;
       const point = this.poseAmount * (i === 0 ? 1 : 0.55);
-      const localCurl = i === 0 ? c * (1 - point) : Math.min(1, c + point);
+      const fallback = i === 0 ? c * (1 - point) : Math.min(1, c + point);
+      const localCurl = joints ? trackedCurl(joints, name) ?? fallback : fallback;
       const idle = Math.sin(this.time * 1.7 + i * 1.3) * 0.018;
-      const fan = (FAN_SIGN[name] ?? 0) * 0.085 * this.spread * (1 - localCurl * 0.75);
+      const fan = -this.sideSign * FAN_SIGN[name] * 0.045 * this.spread * (1 - localCurl * 0.75);
       for (let j = 0; j < 3; j += 1) {
         const bend = localCurl * CURL_GAIN[j] + idle * (j + 1) * 0.5;
         this.applyJoint(chain[j], bend, 0, j === 0 ? fan : 0);
@@ -193,14 +212,26 @@ export class HandRig {
     }
     const thumb = this.thumbBones;
     if (thumb) {
-      void this.sideSign;
       const idleT = Math.sin(this.time * 1.3 + 0.7) * 0.02;
       const t = c;
-      this.applyJoint(thumb[0], 0.18 + t * 0.38 + idleT, 0, 0);
-      this.applyJoint(thumb[1], 0.12 + t * 0.62, 0, 0);
-      this.applyJoint(thumb[2], 0.10 + t * 0.52, 0, 0);
+      this.applyJoint(thumb[0], 0.07 + t * 0.34 + idleT, 0, this.sideSign * t * 0.56);
+      this.applyJoint(thumb[1], 0.06 + t * 0.44, 0, 0);
+      this.applyJoint(thumb[2], 0.06 + t * 0.42, 0, 0);
     }
   }
+}
+
+/** Straight fingers continue the metacarpal. A closed fingertip points
+ * back towards the wrist. All joints share the same tracking space. */
+function trackedCurl(joints: Record<string, Object3D>, name: string): number | undefined {
+  const base = joints[name + '-finger-metacarpal'];
+  const knuckle = joints[name + '-finger-phalanx-proximal'];
+  const tip = joints[name + '-finger-tip'];
+  if (!base?.visible || !knuckle?.visible || !tip?.visible) return undefined;
+  const palm = _x.subVectors(knuckle.position, base.position);
+  const finger = _y.subVectors(tip.position, knuckle.position);
+  if (palm.lengthSq() < 1e-6 || finger.lengthSq() < 1e-6) return undefined;
+  return Math.min(1, Math.max(0, (palm.angleTo(finger) - 0.16) / 1.95));
 }
 
 const _f = new Vector3();

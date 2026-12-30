@@ -641,3 +641,98 @@ test.describe('WebXR mock-стенд', () => {
     expect(errors).toEqual([]);
   });
 });
+
+test('VR: поворот по одному шагу, порядок подключения рук и чтение записок', async ({ page }) => {
+  await bootWithFakeXR(page);
+  await page.evaluate(() => {
+    const mock = (window as any).__XR_MOCK__;
+    mock.sources[0].handedness = 'right';
+    mock.sources[1].handedness = 'left';
+    mock.setHeadPose([0.2, 1.6, -0.15]);
+  });
+  await enterXR(page);
+  const pose = () => page.evaluate(() => {
+    const g = (window as any).__PUPS_GAME__;
+    return {
+      sides: g.xr.gripRigs.map((slot: { rig: { side: string } }) => slot.rig.side),
+      tracked: g.xr.trackedRigs.map((rig: { side: string }) => rig.side),
+      yaw: g.playerRig.rotation.y,
+      head: g.camera.getWorldPosition(g.camera.position.clone()).toArray(),
+      panel: g.xr.panel.mesh.visible,
+      note: g.xr.panel.note?.id ?? null,
+    };
+  });
+  const start = await pose();
+  expect(start.sides).toEqual(['R', 'L']);
+  expect(start.tracked).toEqual(start.sides);
+  expect(start.panel).toBe(true);
+  await setAxes(page, 0, [0, 0, 1, 0]);
+  await waitXRFrames(page, 8);
+  const turned = await pose();
+  expect(turned.yaw).toBeCloseTo(-Math.PI / 6, 4);
+  expect(turned.head[0]).toBeCloseTo(start.head[0], 4);
+  expect(turned.head[2]).toBeCloseTo(start.head[2], 4);
+  await setAxes(page, 0, [0, 0, 0, 0]);
+  await waitXRFrames(page, 2);
+  await setAxes(page, 0, [0, 0, -1, 0]);
+  await waitXRFrames(page, 3);
+  expect((await pose()).yaw).toBeCloseTo(0, 4);
+  const target: [number, number, number] = await page.evaluate(() => {
+    const g = (window as any).__PUPS_GAME__;
+    const note = g.basement.getNoteById('note1').mesh;
+    return g.playerRig.worldToLocal(note.position.clone()).toArray();
+  });
+  await setControllerAim(page, 0, [target[0] + 0.5, target[1] + 0.35, target[2] + 0.5], target);
+  await waitXRFrames(page, 2);
+  await sendSelect(page, 'start', 0);
+  await sendSelect(page, 'end', 0);
+  await waitXRFrames(page, 2);
+  expect((await pose()).note).toBe('note1');
+  await sendSelect(page, 'start', 1);
+  await sendSelect(page, 'end', 1);
+  expect((await pose()).note).toBeNull();
+  await endXRSession(page);
+  await waitForState(page, (s) => !s.xrActive);
+  expect((await pose()).panel).toBe(false);
+});
+
+test('VR: поглаживание лучом без триггера и потеря контроллера во время захвата', async ({ page }) => {
+  await bootWithFakeXR(page);
+  await teleportBeforeXR(page);
+  await enterXR(page);
+  const torso = await anchorLocal(page, 'torso');
+  const origin: [number, number, number] = [0.18, 1.05, torso[2] + 0.75];
+  await setControllerAim(page, 1, origin, torso);
+  await waitForState(page, (s) => s.progress.completed.includes('touch'), 6000);
+  await page.evaluate(({ torso, origin }) => {
+    const mock = (window as any).__XR_MOCK__;
+    mock.animate = (t: number) => {
+      mock.setControllerAim(1, origin, [torso[0] + 0.06 * Math.sin(t * 0.018), torso[1], torso[2]]);
+    };
+  }, { torso, origin });
+  await waitForState(page, (s) => s.progress.completed.includes('tickle'), 8000);
+  await page.evaluate(() => { (window as any).__XR_MOCK__.animate = null; });
+  await rayGrabTorso(page);
+  await animateControllerAim(page, 1, origin, torso,
+    [origin[0], origin[1] + 0.2, origin[2]], [torso[0], torso[1] + 0.2, torso[2]]);
+  const lifted = await waitForState(page, (s) => s.pups.carried, 8000);
+  await page.evaluate(() => {
+    const mock = (window as any).__XR_MOCK__;
+    mock.session.dispatchEvent({ type: 'inputsourceschange', removed: [mock.sources[1]], added: [] });
+  });
+  const released = await waitForState(page, (s) => !s.grab && !s.pups.carried);
+  expect(released.pups.falling).toBe(false);
+  expect(released.progress.trust).toBeGreaterThanOrEqual(lifted.progress.trust);
+  expect((await getXRMock(page)).selecting).toBeNull();
+});
+
+test('VR: ошибка входа видна на титуле, повторный вход доступен', async ({ page }) => {
+  await bootWithFakeXR(page);
+  await page.evaluate(() => { (window as any).__XR_MOCK__.supported = false; });
+  await page.click('#btn-vr-title');
+  await expect(page.locator('#vr-error')).toBeVisible();
+  await expect(page.locator('#vr-error')).toContainText('Не удалось войти в VR');
+  await page.evaluate(() => { (window as any).__XR_MOCK__.supported = true; });
+  await enterXR(page);
+  await expect(page.locator('#vr-error')).toBeEmpty();
+});

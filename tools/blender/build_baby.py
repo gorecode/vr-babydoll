@@ -318,18 +318,20 @@ def mell(loc, radii, stiff=2.0):
     e.size_x, e.size_y, e.size_z = [r * K for r in radii]
 
 
-mell((0, 0.224, 0.071), (0.066, 0.057, 0.055))       # cranium (broad, round)
+mell((0, 0.224, 0.071), (0.068, 0.061, 0.061))       # cranium (broad, round)
 mell((0, 0.238, 0.094), (0.050, 0.024, 0.026))       # forehead (wide, soft)
 mell((0, 0.197, 0.079), (0.047, 0.042, 0.040))       # midface
-mell((0, 0.172, 0.074), (0.035, 0.026, 0.029))       # jaw
-mell((0.025, 0.182, 0.080), (0.024, 0.027, 0.024))   # cheek L
-mell((-0.025, 0.182, 0.080), (0.024, 0.027, 0.024))  # cheek R
+mell((0, 0.172, 0.074), (0.044, 0.032, 0.034))       # jaw
+mell((0.025, 0.182, 0.080), (0.029, 0.030, 0.028))   # cheek L
+mell((-0.025, 0.182, 0.080), (0.029, 0.030, 0.028))  # cheek R
 mell((0, 0.155, 0.076), (0.016, 0.012, 0.014))       # chin
 mell((0, 0.207, 0.113), (0.0034, 0.011, 0.0060))     # nose bridge
 mell((0, 0.192, 0.122), (0.0064, 0.0064, 0.0068))    # nose tip
 mell((0.0048, 0.190, 0.117), (0.0036, 0.0040, 0.0038))   # wing L
 mell((-0.0048, 0.190, 0.117), (0.0036, 0.0040, 0.0038))  # wing R
-mell((0, 0.135, 0.066), (0.027, 0.031, 0.027))       # neck (chubby)
+# Seat the neck inside the collar even when the head tilts.
+mell((0, 0.131, 0.067), (0.034, 0.041, 0.031))
+mell((0, 0.163, 0.068), (0.040, 0.026, 0.030))
 bpy.context.view_layer.update()
 deps = bpy.context.evaluated_depsgraph_get()
 me = bpy.data.meshes.new_from_object(mbo.evaluated_get(deps))
@@ -359,7 +361,9 @@ for v in head.data.vertices:
         for ex in (0.0228, -0.0228):
             d = math.hypot((co.x - ex) / 1.15, (co.y - 0.199) / 0.88)
             if d < 0.028:
-                co.z -= 0.0014 * gauss(d, 0.0122)
+                co.z -= 0.0020 * gauss(d, 0.015)
+                # Level the nasal and temple edges of the socket.
+                co.z += (abs(co.x) - abs(ex)) * 0.31 * gauss(d, 0.015)
 head.data.update()
 
 bvh = BVHTree.FromPolygons([v.co.copy() for v in head.data.vertices], [tuple(p.vertices) for p in head.data.polygons])
@@ -376,7 +380,7 @@ def surface_x(y, z, default=0.055):
 
 
 R_EYE = 0.0137
-PROTRUDE = 0.0014
+PROTRUDE = 0.0030
 LID_R = R_EYE + 0.00018
 LID_THICK = 0.00018
 CAV_R = LID_R + LID_THICK - 0.00004
@@ -517,7 +521,7 @@ for sx in (1, -1):
         t = i / 16
         x = sx * (0.0082 + 0.0255 * t)
         # gentle, low baby brow with soft arch and outer taper
-        y = 0.2052 + 0.0022 * math.sin(math.pi * (0.10 + 0.85 * t)) + 0.0005 * t
+        y = 0.2094 + 0.0030 * math.sin(math.pi * (0.10 + 0.85 * t)) + 0.0005 * t
         z = surface_z(x, y, 0.120) + 0.00045
         pts.append(Vector((x, y, z)))
         rad.append(0.00098 * (0.28 + 0.72 * math.sin(math.pi * min(1.0, 0.06 + 0.94 * t)) ** 0.50))
@@ -649,17 +653,19 @@ def make_hair(n=1020):
     while made < n and tries < n * 16:
         tries += 1
         th = random.uniform(0, math.pi * 2)
-        ph = random.uniform(0.0, 1.42)
-        d = Vector((math.sin(ph) * math.cos(th), math.cos(ph) * 0.85, math.cos(ph) * 1.05))
+        # Sample a spherical cap. Using cos(ph) for both Y and Z
+        # collapses every root onto a single arc across the forehead.
+        ph = math.acos(random.uniform(0.14, 1.0))
+        d = Vector((math.sin(ph) * math.cos(th), math.cos(ph) * 0.85, math.sin(ph) * math.sin(th)))
         d.normalize()
         hit = bvh.ray_cast(cran_c + d * 0.2, -d)
         if hit[0] is None:
             continue
         root = hit[0].copy()
         nrm = hit[1].normalized()
-        y_min = 0.220 + 0.36 * max(0.0, root.z - 0.04)
+        y_min = 0.218 + 0.27 * max(0.0, root.z - 0.04)
         # gently irregular baby hairline, lower at temples
-        y_min += 0.007 * math.sin(root.x * 95.0 + 0.8) + 0.004 * math.sin(root.x * 230.0 + 2.1)
+        y_min += 0.003 * math.sin(root.x * 95.0 + 0.8) + 0.002 * math.sin(root.x * 230.0 + 2.1)
         if abs(root.x) > 0.042:
             y_min -= 0.014 * smoothstep(0.042, 0.060, abs(root.x))
         if root.y < y_min - 0.002 or root.z < 0.006 or root.z > 0.136:
@@ -720,7 +726,7 @@ def make_hair(n=1020):
         tries += 1
         th = random.uniform(-0.9, 0.9) * math.pi
         ph = random.uniform(0.30, 1.05)
-        d = Vector((math.sin(ph) * math.sin(th), math.cos(ph) * 0.92, math.cos(ph) * 0.95))
+        d = Vector((math.sin(ph) * math.sin(th), math.cos(ph) * 0.92, math.sin(ph) * math.cos(th)))
         d.normalize()
         hit = bvh.ray_cast(cran_c + d * 0.2, -d)
         if hit[0] is None:
@@ -752,7 +758,7 @@ hair_obj = make_hair(1020)
 # transform whole head group: slightly bigger (baby proportions) and closer to torso
 HEAD_PIVOT = Vector((0, 0.205, 0.080))
 HEAD_SCALE = 1.035
-HEAD_SHIFT = Vector((0, -0.012, 0.0))
+HEAD_SHIFT = Vector((0, -0.030, 0.004))
 HEAD_M = Matrix.Translation(HEAD_PIVOT + HEAD_SHIFT) @ Matrix.Scale(HEAD_SCALE, 4) @ Matrix.Translation(-HEAD_PIVOT)
 head_group = [head_all, hair_obj, lip_up, lip_lo, mouth_line] + lid_up_objs + lid_lo_objs + brow_objs + eye_objs
 for o in lash_objs[1] + lash_objs[-1]:
@@ -772,6 +778,19 @@ eye_centers = {"L": eyeL_t, "R": eyeR_t}
 log("building arms and hands")
 arm_info = {}
 nail_specs = []
+
+
+def fuse_limb(parts, name, voxel, budget):
+    # Skin a single continuous surface across the joint. Keep enough samples
+    # for the digits, then simplify the low curvature areas before UV baking.
+    limb = join_objs(parts, name)
+    voxel_remesh_obj(limb, voxel, 2)
+    triangles = sum(len(p.vertices) - 2 for p in limb.data.polygons)
+    if triangles > budget:
+        decimate = limb.modifiers.new("Simplify", "DECIMATE")
+        decimate.ratio = budget / triangles
+        apply_mod(limb, decimate)
+    return limb
 
 
 def build_arm(sx):
@@ -807,7 +826,7 @@ def build_arm(sx):
         s = -s
     palm_c = W + f * 0.014
     parts = []
-    add_oriented_ellipsoid(parts, palm_c, (0.016, 0.0155, 0.0072), (f, s, n))
+    add_oriented_ellipsoid(parts, palm_c, (0.019, 0.017, 0.0095), (f, s, n))
     fingers = [
         ("index", 0.0128, 0.031, 0.0039),
         ("middle", 0.0043, 0.034, 0.0041),
@@ -851,11 +870,12 @@ def build_arm(sx):
     for p in parts:
         if not p.data.materials:
             p.data.materials.append(mat_skin_base)
+    add_oriented_ellipsoid(parts, W, (0.016, 0.013, 0.011), (f, s, n))
     hand = join_objs(parts, "Hand_" + side)
     voxel_remesh_obj(hand, 0.00172, 1)
     hand.data.materials.clear()
     hand.data.materials.append(mat_skin_base)
-    arm = join_objs([arm_tube, hand], "Arm_" + side)
+    arm = fuse_limb([arm_tube, hand], "Arm_" + side, 0.00145, 8700)
     hand_tip = W + f * 0.050
     return arm, {
         "side": side, "sx": sx, "S": S, "E": E, "W": W, "f": f, "n": n, "s": s,
@@ -875,7 +895,6 @@ for sx in (1, -1):
 log("building legs and feet")
 leg_info = {}
 leg_parts_all = []
-foot_parts_all = []
 
 
 def build_leg(sx):
@@ -905,20 +924,21 @@ def build_leg(sx):
         (-0.0026, 0.0018, 0.00052),
         (0.0026, 0.0018, 0.00052),
     ))
-    # foot frame
-    f = Vector((sx * 0.20, -0.98, 0.0)).normalized()
+    # From a resting heel the instep rises towards the toes. Keep the
+    # ball, nails and toe bone in the same inclined frame.
+    f = Vector((sx * 0.22, -0.70, 0.68)).normalized()
     n = Vector((0, 0, 1))
     n = (n - f * n.dot(f)).normalized()
     s = n.cross(f).normalized()
     if s.x * sx < 0:
         s = -s
     base_parts = []
-    heel = Vector((A.x, A.y, 0.037)) - f * 0.004
-    mid = Vector((A.x, A.y, 0.035)) + f * 0.010
-    fore = Vector((A.x, A.y, 0.032)) + f * 0.028
-    add_oriented_ellipsoid(base_parts, heel, (0.015, 0.017, 0.022), (f, s, n))
+    heel = Vector((A.x, A.y, 0.035)) - f * 0.003
+    mid = heel + f * 0.014 + n * 0.002
+    fore = heel + f * 0.031
+    add_oriented_ellipsoid(base_parts, heel, (0.018, 0.018, 0.021), (f, s, n))
     add_oriented_ellipsoid(base_parts, mid, (0.018, 0.020, 0.019), (f, s, n))
-    add_oriented_ellipsoid(base_parts, fore, (0.012, 0.021, 0.0135), (f, s, n))
+    add_oriented_ellipsoid(base_parts, fore, (0.015, 0.024, 0.014), (f, s, n))
     for p in base_parts:
         if not p.data.materials:
             p.data.materials.append(mat_skin_base)
@@ -927,32 +947,34 @@ def build_leg(sx):
     foot_base.data.materials.clear()
     foot_base.data.materials.append(mat_skin_base)
     toe_parts = []
-    toe_offsets = [(-0.0152, 0.0082, 0.020), (-0.0046, 0.0066, 0.018), (0.0040, 0.0061, 0.017), (0.0115, 0.0057, 0.016), (0.0178, 0.0052, 0.014)]
-    for i, (off, r, L) in enumerate(toe_offsets):
-        base = Vector((A.x, A.y, 0.030)) + f * 0.040 + s * off
-        d = (f + s * (off * 3.0) + n * 0.03).normalized()
+    toe_offsets = [
+        (-0.016, 0.0061, 0.017), (-0.005, 0.0049, 0.016),
+        (0.004, 0.0045, 0.0145), (0.012, 0.0041, 0.0125), (0.019, 0.0038, 0.010),
+    ]
+    for off, r, L in toe_offsets:
+        base = fore + f * 0.007 + s * off
+        d = (f + s * (off * 6.0) - n * 0.06).normalized()
         tip = base + d * L
         toe_parts.append(tube_mesh([base - d * 0.004, base, base.lerp(tip, 0.5), tip], [r, r, r * 0.96, r * 0.80], mat_skin_base, sides=10, name="Toe"))
         add_ellipsoid_part(toe_parts, tip, (r * 0.80,) * 3, segs=10, rings=8)
         toe_parts[-1].data.materials.append(mat_skin_base)
         tdorsal = (n - d * n.dot(d)).normalized()
         tside = d.cross(tdorsal).normalized()
-        nc = tip - d * (r * 0.52) + tdorsal * (r * 0.44)
+        nc = tip - d * (r * 0.52) + tdorsal * (r * 0.74)
         nail_specs.append((nc, (r * 0.60, r * 0.44, 0.00055), (d, tside, tdorsal), "toe." + side))
-    foot = join_objs([foot_base] + toe_parts, "Foot_" + side)
-    ball = Vector((A.x, A.y, 0.038)) + f * 0.036
-    toe_tip = Vector((A.x, A.y, 0.036)) + f * 0.054
-    return leg, foot, {
+    leg = fuse_limb([leg, foot_base] + toe_parts, "Leg_" + side, 0.0014, 9400)
+    ball = fore + f * 0.005
+    toe_tip = ball + f * 0.018
+    return leg, {
         "side": side, "sx": sx, "Hp": Hp, "K": K, "A": A, "ball": ball, "toe_tip": toe_tip,
         "f": f, "s": s, "n": n, "heel": heel, "fore": fore,
     }
 
 
 for sx in (1, -1):
-    leg, foot, info = build_leg(sx)
+    leg, info = build_leg(sx)
     leg_info[sx] = info
     leg_parts_all.append(leg)
-    foot_parts_all.append(foot)
 
 # ----------------------------------------------------------------------------
 # NAILS (separate glossy material, skinned to digits)
@@ -981,8 +1003,8 @@ def build_torso():
         (0.000, 0.070, 0.056, 0.066),
         (0.030, 0.068, 0.053, 0.065),
         (0.055, 0.064, 0.048, 0.064),
-        (0.075, 0.056, 0.041, 0.064),
-        (0.088, 0.043, 0.033, 0.066),
+        (0.075, 0.064, 0.041, 0.064),
+        (0.088, 0.052, 0.033, 0.066),
         (0.096, 0.032, 0.026, 0.067),
     ]
 
@@ -1037,7 +1059,7 @@ def build_torso():
             faces.append((a0, b0, c0, d0))
     faces.append(tuple(range(n_theta - 1, -1, -1)))
     faces.append(tuple((n_y - 1) * n_theta + j for j in range(n_theta)))
-    return new_mesh_obj("Torso", verts, faces, mat_fabric_base)
+    return new_mesh_obj("Torso", verts, [f[::-1] for f in faces], mat_fabric_base)
 
 
 torso = build_torso()
@@ -1076,8 +1098,8 @@ for sx in (1, -1):
     S, E = info["S"], info["E"]
     d = (E - S).normalized()
     end = S + d * 0.050
-    ctrl = [S - d * 0.012, S + d * 0.012, S.lerp(end, 0.55), end]
-    rads = [0.0295, 0.0308, 0.0288, 0.0262]
+    ctrl = [S - d * 0.024, S - d * 0.010, S + d * 0.008, S.lerp(end, 0.55), end]
+    rads = [0.014, 0.026, 0.0308, 0.0288, 0.0262]
     pts = catmull_rom(ctrl, 5)
     rr = interp_radii(rads, 5)
     sl = tube_mesh(pts, rr, mat_fabric_base, sides=28, name="Sleeve_" + side)
@@ -1095,13 +1117,13 @@ for sx in (1, -1):
     d = (K - Hp).normalized()
     end = Hp + d * 0.050
     ctrl = [Hp - d * 0.010, Hp + d * 0.010, Hp.lerp(end, 0.55), end]
-    rads = [0.034, 0.0350, 0.0330, 0.0308]
+    rads = [0.036, 0.0370, 0.0350, 0.0335]
     pts = catmull_rom(ctrl, 5)
     rr = interp_radii(rads, 5)
     lg = tube_mesh(pts, rr, mat_fabric_base, sides=28, name="RomperLeg_" + side)
     add_cloth_folds(lg, 0.0009, 36, seed_off=sx * 5.3)
     romper_leg_objs.append(lg)
-    cuff = ring_band(end + d * 0.001, d, 0.0310, 0.0029, mat_rib, "CuffLeg_" + side, ribs=26)
+    cuff = ring_band(end + d * 0.001, d, 0.0335, 0.0030, mat_rib, "CuffLeg_" + side, ribs=26)
     leg_cuff_objs.append(cuff)
 
 # collar band around neck opening (elliptical, ribbed)
@@ -1805,7 +1827,7 @@ def head_weights(p):
     w = {}
     # neck blend near bottom of head/neck
     if p.y < 0.145:
-        t = smoothstep(0.090, 0.145, p.y)
+        t = smoothstep(0.086, 0.125, p.y)
         w["head"] = t
         rest = 1 - t
         # neck above, chest below
@@ -1816,7 +1838,7 @@ def head_weights(p):
         w["head"] = 1.0
     # jaw region (chin + lower cheeks)
     if p.y < 0.155 and p.z > 0.05 and abs(p.x) < 0.050:
-        jaw = 0.38 * smoothstep(0.155, 0.120, p.y) * smoothstep(0.050, 0.085, p.z)
+        jaw = 0.38 * gauss(p.y - 0.132, 0.014) * smoothstep(0.074, 0.098, p.z)
         if jaw > 0.001:
             for b in list(w.keys()):
                 w[b] *= (1 - jaw)
@@ -1904,7 +1926,6 @@ for sx in (1, -1):
     info = leg_info[sx]
     side = info["side"]
     leg = leg_parts_all[0] if sx > 0 else leg_parts_all[1]
-    foot = foot_parts_all[0] if sx > 0 else foot_parts_all[1]
     pts = [info["Hp"], info["K"], info["A"], info["ball"], info["toe_tip"]]
     bones = ["thigh." + side, "shin." + side, "foot." + side, "toe." + side]
     blends = [0.020, 0.016, 0.010]
@@ -1914,7 +1935,6 @@ for sx in (1, -1):
         return w
 
     assign_weights_per_vertex(leg, leg_w)
-    assign_weights_per_vertex(foot, leg_w)
 
 # --- onesie weights ---
 def torso_weights(p):
@@ -2009,7 +2029,7 @@ for o in snap_objs:
 
 # join final objects
 log("joining final meshes")
-body = join_objs([head_all] + arm_objs + leg_parts_all + foot_parts_all + lid_up_objs + lid_lo_objs, "Pups_Body")
+body = join_objs([head_all] + arm_objs + leg_parts_all + lid_up_objs + lid_lo_objs, "Pups_Body")
 body.data.materials.clear()
 body.data.materials.append(mat_skin_base)
 

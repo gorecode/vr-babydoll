@@ -94,6 +94,8 @@ export class Hud {
   private readonly title = byId<HTMLElement>('title-screen');
   private readonly hud = byId<HTMLElement>('hud');
   private readonly btnStart = byId<HTMLButtonElement>('btn-start');
+  private readonly vrError = byId<HTMLDivElement>('vr-error');
+  private vrErrorTimer = 0;
   private readonly btnVrTitle = byId<HTMLButtonElement>('btn-vr-title');
   private readonly btnVrPause = byId<HTMLButtonElement>('btn-pause-vr');
   private readonly objectiveCard = byId<HTMLDivElement>('objective-card');
@@ -151,7 +153,6 @@ export class Hud {
   private readonly exitTrust = byId<HTMLSpanElement>('exit-trust');
   private readonly exitNotes = byId<HTMLSpanElement>('exit-notes');
   private readonly exitTime = byId<HTMLSpanElement>('exit-time');
-  private readonly soundIcon = byId<HTMLSpanElement>('sound-icon');
   private readonly qualityIcon = byId<HTMLSpanElement>('quality-icon');
   private readonly btnPauseSound = byId<HTMLButtonElement>('btn-pause-sound');
   private readonly btnPauseQuality = byId<HTMLButtonElement>('btn-pause-quality');
@@ -420,6 +421,12 @@ export class Hud {
       this.onboardingHint.classList.remove('is-leaving');
     }
     this.syncBackgroundAria();
+  }
+
+  setVRError(message = ''): void {
+    window.clearTimeout(this.vrErrorTimer);
+    this.vrError.textContent = message;
+    if (message) this.vrErrorTimer = window.setTimeout(() => this.setVRError(), 6000);
   }
 
   setVRAvailable(canVR: boolean): void {
@@ -739,13 +746,14 @@ export class Hud {
       this.hoverLabel.classList.add('hidden');
       return;
     }
-    this.hoverLabel.textContent = text;
-    this.hoverLabel.style.transform = `translate(${x + 16}px, ${y + 16}px)`;
+    if (this.hoverLabel.textContent !== text) this.hoverLabel.textContent = text;
+    const left = x > window.innerWidth * 0.6;
+    const above = y > 68;
+    this.hoverLabel.style.transform = `translate(${x + (left ? -24 : 24)}px, ${y + (above ? -26 : 26)}px) translate(${left ? '-100%' : '0'}, ${above ? '-100%' : '0'})`;
     this.hoverLabel.classList.remove('hidden');
   }
 
   setMuted(muted: boolean): void {
-    this.soundIcon.textContent = muted ? '×' : '♪';
     this.btnSound.classList.toggle('is-off', muted);
     this.btnSound.setAttribute('aria-pressed', String(muted));
     this.btnSound.setAttribute('aria-label', muted ? 'Включить звук' : 'Выключить звук');
