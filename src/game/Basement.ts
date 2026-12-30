@@ -246,6 +246,7 @@ export class Basement {
   private lampLevel = 1;
   private burst = 0;
   private flickerValue = 1;
+  private reducedMotion = false;
   private shadowMapSize = 2048;
   private highQuality = true;
   private shadowsEnabled = true;
@@ -882,6 +883,11 @@ export class Basement {
     this.burst = Math.max(this.burst, seconds);
   }
 
+  /** Suppress the periodic deep lamp dropout when reduced motion is requested. */
+  setReducedMotion(reduced: boolean): void {
+    this.reducedMotion = reduced;
+  }
+
   setDoorTarget(open: boolean): void {
     this.doorOpenTarget = open ? 1 : 0;
   }
@@ -921,7 +927,7 @@ export class Basement {
     const n1 = Math.sin(elapsed * 8.3) * 0.045 + Math.sin(elapsed * 21.7 + 1.3) * 0.02 + Math.sin(elapsed * 1.7) * 0.035;
     let dropout = 1;
     const slow = Math.sin(elapsed * 0.61 + 0.7) * Math.sin(elapsed * 2.17);
-    if (slow > 0.78) dropout = 0.74 + 0.2 * Math.sin(elapsed * 39);
+    if (!this.reducedMotion && slow > 0.78) dropout = 0.74 + 0.2 * Math.sin(elapsed * 39);
     if (this.burst > 0) {
       const b = Math.sin(elapsed * 63) * Math.sin(elapsed * 27.3 + 0.4);
       dropout = Math.min(dropout, 0.5 + 0.42 * (b * 0.5 + 0.5));

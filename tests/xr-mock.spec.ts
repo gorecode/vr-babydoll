@@ -546,8 +546,8 @@ test.describe('WebXR mock-стенд', () => {
     expect(errors).toEqual([]);
   });
 
-  test('XR: рисунок и плёнка лучом, сон → укрывание одеялом → выход через дверь без снятия шлема', async ({ page }) => {
-    test.setTimeout(120_000);
+  test('XR: рисунок и плёнка лучом с чтением в мировой панели, сон → укрывание → выход через дверь без снятия шлема', async ({ page }) => {
+    test.setTimeout(180_000);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await bootWithFakeXR(page);
@@ -586,20 +586,96 @@ test.describe('WebXR mock-стенд', () => {
         if (k === 'blanket') return [-2.9, 0.7, -2.35] as [number, number, number];
         return [2.55, 1.05, -3.72] as [number, number, number];
       }, kind);
+    const panelState = () =>
+      page.evaluate(() => {
+        const g = (window as unknown as { __PUPS_GAME__: any; __PUPS__: any }).__PUPS_GAME__;
+        const p = g.xr.panel;
+        const st = (window as unknown as { __PUPS__: any }).__PUPS__.getState();
+        return {
+          open: p.isOpen as boolean,
+          doc: p.activeDocument as { kind: string; id: string; title: string; text: string; caption: string } | null,
+          meshVisible: p.mesh.visible as boolean,
+          scaleY: p.mesh.scale.y as number,
+          hint: st.xrHint as string,
+          hudDrawingOpen: st.hud.drawingOpen as boolean,
+          hudRadioOpen: st.hud.radioOpen as boolean,
+        };
+      });
+    const waitPanel = async (kind: 'drawing' | 'radio', opened: boolean): Promise<void> => {
+      await page.waitForFunction(
+        ({ k, want }) => {
+          const p = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__.xr.panel;
+          return want ? p.isOpen && p.activeDocument?.kind === k && p.mesh.visible : !p.isOpen && p.activeDocument === null;
+        },
+        { k: kind, want: opened },
+        { timeout: 20_000, polling: 100 },
+      );
+    };
 
-    // Child's drawing via controller ray.
+    // Child's drawing: opens a readable world panel with the screenshot-free illustration + text.
     await aimLocal(await worldPoint('drawing'));
+    await waitForState(page, (s) => s.xrHint?.includes('рассмотреть рисунок') === true, 15_000);
     await select();
     await waitForState(page, (s) => s.progress.drawingCollected, 15_000);
+    await waitPanel('drawing', true);
+    let panel = await panelState();
+    expect(panel.doc?.title).toContain('Рисунок');
+    expect(panel.doc?.text).toContain('ПУПС, НЯНЕЧКА И СВЕТ');
+    expect(panel.doc?.caption).toContain('ЗАКРЫТЬ');
+    expect(panel.scaleY).toBeGreaterThan(0.5);
+    expect(panel.hint).toBe('');
+    expect(panel.hudDrawingOpen).toBe(false);
+    // Trigger closes the panel and the action hint returns.
+    await select();
+    await waitPanel('drawing', false);
+    panel = await panelState();
+    expect(panel.doc).toBeNull();
+    await waitForState(page, (s) => s.xrHint?.includes('рассмотреть рисунок') === true, 15_000);
 
-    // Tape recorder via controller ray (start, then stop).
+    // Tape recorder via controller ray: world transcript opens instead of a hidden DOM panel.
     await aimLocal(await worldPoint('radio'));
-    await waitForState(page, (s) => (s as unknown as { xrHint?: string }).xrHint?.includes('включить') === true, 15_000);
+    await waitForState(page, (s) => s.xrHint?.includes('включить запись') === true, 15_000);
     await select();
     await waitForState(page, (s) => s.progress.radioHeard && s.progress.radioPlaying, 15_000);
-    await aimLocal(await worldPoint('radio'));
-    await select();
+    await waitPanel('radio', true);
+    panel = await panelState();
+    expect(panel.doc?.title).toContain('Плёнка');
+    expect(panel.doc?.text).toContain('Плёнка шипит');
+    expect(panel.doc?.text).toContain('Пупс не засыпает, пока дверь закрыта');
+    expect(panel.doc?.caption).toContain('ЗАКРЫТЬ');
+    expect(panel.hint).toBe('');
+    expect(panel.hudRadioOpen).toBe(false);
+
+    // Tracked-hand pinch closes the world panel; audio keeps playing until the radio is used again.
+    await enableHands(page, 1);
+    await waitXRFrames(page, 2);
+    await select(1);
+    await waitPanel('radio', false);
+    expect((await getState(page)).progress.radioPlaying).toBe(true);
+    await aimLocal(await worldPoint('radio'), [0.2, 1.15, -0.15], 0);
+    await waitForState(page, (s) => s.xrHint?.includes('остановить запись') === true, 15_000);
+    await select(0);
     await waitForState(page, (s) => !s.progress.radioPlaying, 15_000);
+
+    // Re-reading the tape in XR: triggering the radio again reopens the readable transcript.
+    await aimLocal(await worldPoint('radio'), [0.2, 1.15, -0.15], 0);
+    await waitForState(page, (s) => s.xrHint?.includes('включить запись') === true, 15_000);
+    await select(0);
+    await waitForState(page, (s) => s.progress.radioHeard && s.progress.radioPlaying, 15_000);
+    await waitPanel('radio', true);
+    panel = await panelState();
+    expect(panel.doc?.text).toContain('три записки');
+    // Even when the tape ends on its own, the transcript stays readable until trigger/pinch closes it.
+    await page.evaluate(() => {
+      const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+      g.progress.radioElapsed = 11.95;
+    });
+    await waitForState(page, (s) => !s.progress.radioPlaying, 15_000);
+    panel = await panelState();
+    expect(panel.open).toBe(true);
+    expect(panel.doc?.text).toContain('Плёнка шипит');
+    await select(0);
+    await waitPanel('radio', false);
 
     // Sleep in cradle, tuck with the controller, then exit through the door while staying in XR.
     await page.evaluate(() => {
@@ -609,18 +685,21 @@ test.describe('WebXR mock-стенд', () => {
       g.playerRig.position.set(-2.9, 0, -1.5);
     });
     await waitForState(page, (s) => s.progress.asleep, 15_000);
-    await aimLocal(await worldPoint('blanket'));
-    await waitForState(page, (s) => (s as unknown as { xrHint?: string }).xrHint?.includes('укрыть') === true, 15_000);
-    await select();
+    await aimLocal(await worldPoint('blanket'), [0.2, 1.15, -0.15], 0);
+    await waitForState(page, (s) => s.xrHint?.includes('укрыть') === true, 15_000);
+    await select(0);
     const tucked = await waitForState(page, (s) => s.tuck?.covered === true, 15_000);
     expect(tucked.tuck?.highlight).toBe(false);
 
-    // Second (voluntary) tuck via tracked-hand pinch near the blanket.
-    await enableHands(page, 1);
-    await waitXRFrames(page, 2);
+    // Second (voluntary) tuck via tracked-hand pinch near the blanket; hand hint says «Щипок».
+    await aimLocal([4.2, 1.2, -1.5], [0.2, 1.15, -0.15], 0);
     await placeHandTip(page, 1, [0, 0.72, -0.85]);
     await waitXRFrames(page, 2);
-    await waitForState(page, (s) => (s as unknown as { xrHint?: string }).xrHint?.includes('поправить') === true, 15_000);
+    await waitForState(
+      page,
+      (s) => s.xrHint?.includes('Щипок') === true && s.xrHint?.includes('поправить') === true,
+      15_000,
+    );
     await select(1);
     await waitForState(page, (s) => s.tuck?.covered === true && s.tuck?.count === 2, 15_000);
 
@@ -629,13 +708,14 @@ test.describe('WebXR mock-стенд', () => {
       g.playerRig.position.set(2.55, 0, -3.05);
     });
     await aimLocal(await worldPoint('door'), [0.1, 1.15, -0.3], 0);
-    await waitForState(page, (s) => (s as unknown as { xrHint?: string }).xrHint?.includes('выйти') === true, 15_000);
+    await waitForState(page, (s) => s.xrHint?.includes('выйти') === true, 15_000);
     await select(0);
-    const exited = await waitForState(page, (s) => s.exitShown && s.hud.exitOpen && s.xrActive, 15_000);
+    const exited = await waitForState(page, (s) => s.exitShown && !s.hud.exitOpen && s.xrActive, 15_000);
     expect((exited as unknown as { xrHint?: string }).xrHint).toContain('вышел');
+    await expect(page.locator('#exit-screen')).toBeHidden();
 
     await endXRSession(page);
-    await waitForState(page, (s) => !s.xrActive, 10_000);
+    await waitForState(page, (s) => !s.xrActive && s.hud.exitOpen, 10_000);
     await expect(page.locator('#exit-screen')).toBeVisible();
     await expect(page.locator('#ending-screen')).toBeHidden();
     expect(errors).toEqual([]);
@@ -735,4 +815,149 @@ test('VR: ошибка входа видна на титуле, повторны
   await page.evaluate(() => { (window as any).__XR_MOCK__.supported = true; });
   await enterXR(page);
   await expect(page.locator('#vr-error')).toBeEmpty();
+});
+
+test('XR room-scale: дверь и колыбель считаются по мировой позиции головы при разных смещениях и повороте', async ({ page }) => {
+  test.setTimeout(150_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await bootWithFakeXR(page);
+  await enterXR(page);
+  await page.evaluate(() => {
+    (window as unknown as { __PUPS__: { sleepInCradle: () => void } }).__PUPS__.sleepInCradle();
+  });
+  await waitForState(page, (s) => s.progress.asleep, 15_000);
+
+  const configure = async (config: {
+    rig: [number, number, number];
+    yaw: number;
+    headLocal: [number, number, number];
+    controllerOriginWorld: [number, number, number];
+    controllerTargetWorld: [number, number, number];
+    index?: number;
+  }): Promise<void> => {
+    await page.evaluate((cfg) => {
+      const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+      const mock = (window as unknown as {
+        __XR_MOCK__: {
+          setHeadPose: (p: number[]) => void;
+          setControllerAim: (i: number, p: number[], t: number[]) => void;
+        };
+      }).__XR_MOCK__;
+      g.playerRig.position.set(cfg.rig[0], cfg.rig[1], cfg.rig[2]);
+      g.playerRig.rotation.y = cfg.yaw;
+      g.playerRig.updateMatrixWorld(true);
+      mock.setHeadPose(cfg.headLocal);
+      const origin = g.camera.position.clone().set(...cfg.controllerOriginWorld);
+      const target = g.camera.position.clone().set(...cfg.controllerTargetWorld);
+      g.playerRig.worldToLocal(origin);
+      g.playerRig.worldToLocal(target);
+      mock.setControllerAim(cfg.index ?? 0, origin.toArray(), target.toArray());
+      // Let WebXRManager consume the new viewer pose in real XR renders.
+      g.__xrSkipRender = false;
+    }, config);
+    await waitXRFrames(page, 2);
+    await page.evaluate(() => {
+      (window as unknown as { __PUPS_GAME__: { __xrSkipRender: boolean } }).__PUPS_GAME__.__xrSkipRender = true;
+    });
+    await waitXRFrames(page, 1);
+  };
+  const worldHead = (): Promise<[number, number, number]> =>
+    page.evaluate(() => {
+      const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+      const p = g.camera.getWorldPosition(g.camera.position.clone());
+      return [p.x, p.y, p.z] as [number, number, number];
+    });
+  const select = async (index = 0): Promise<void> => {
+    await sendSelect(page, 'start', index);
+    await waitXRFrames(page, 1);
+    await sendSelect(page, 'end', index);
+    await waitXRFrames(page, 2);
+  };
+
+  // Cradle: viewer head is close enough to the cradle, though the rig origin is 0.9 m farther away.
+  await configure({
+    rig: [-2.9, 0, 0.5],
+    yaw: 0,
+    headLocal: [0, 1.6, -1.0],
+    controllerOriginWorld: [-2.9, 1.25, -0.5],
+    controllerTargetWorld: [-2.9, 0.702, -2.35],
+  });
+  let head = await worldHead();
+  expect(head[0]).toBeCloseTo(-2.9, 2);
+  expect(head[2]).toBeCloseTo(-0.5, 2);
+  await waitForState(page, (s) => s.xrHint?.includes('укрыть') === true, 15_000);
+
+  // Door: same world head (2.55, 1.6, -3.2) with different rig/head offsets and yaw.
+  const doorCases: Array<{ rig: [number, number, number]; yaw: number; headLocal: [number, number, number] }> = [
+    { rig: [2.55, 0, -2.8], yaw: 0, headLocal: [0, 1.6, -0.4] },
+    { rig: [2.55, 0, -3.2], yaw: 0, headLocal: [0, 1.6, 0] },
+    { rig: [2.95, 0, -3.2], yaw: Math.PI / 2, headLocal: [0, 1.6, -0.4] },
+    { rig: [2.55, 0, -2.8], yaw: Math.PI, headLocal: [0, 1.6, 0.4] },
+  ];
+  for (const cfg of doorCases) {
+    await configure({
+      ...cfg,
+      controllerOriginWorld: [2.55, 1.25, -3.05],
+      controllerTargetWorld: [2.55, 1.25, -3.8],
+    });
+    head = await worldHead();
+    expect(head[0]).toBeCloseTo(2.55, 2);
+    expect(head[2]).toBeCloseTo(-3.2, 2);
+    await waitForState(page, (s) => s.nearExitDoor === true && s.xrHint?.includes('выйти') === true, 15_000);
+  }
+  // The last configuration actually leaves through the door while the headset stays on.
+  await select(0);
+  await waitForState(page, (s) => s.exitShown && !s.hud.exitOpen && s.xrActive, 15_000);
+  await endXRSession(page);
+  await waitForState(page, (s) => !s.xrActive && s.hud.exitOpen, 10_000);
+  await expect(page.locator('#exit-screen')).toBeVisible();
+  await expect(page.locator('#ending-screen')).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test('XR: потеря наведённого контроллера не перекрывает подсказку активной руки, для руки — «Щипок»', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await bootWithFakeXR(page);
+  await teleportBeforeXR(page);
+  await enterXR(page);
+
+  const aimLocal = async (index: number, worldTarget: [number, number, number]): Promise<void> => {
+    const base = await playerRigPos(page);
+    const local: [number, number, number] = [worldTarget[0] - base[0], worldTarget[1] - base[1], worldTarget[2] - base[2]];
+    await setControllerAim(page, index, [0.2, 1.15, -0.15], local);
+    await waitXRFrames(page, 2);
+  };
+  const drawing = await page.evaluate(() => {
+    const p = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__.basement.drawingFocus;
+    return [p.x, p.y, p.z] as [number, number, number];
+  });
+  await aimLocal(0, drawing);
+  await waitForState(page, (s) => s.xrHint?.includes('Курок — рассмотреть рисунок') === true, 15_000);
+
+  await enableHands(page, 1);
+  await waitXRFrames(page, 2);
+  const handLocal = await page.evaluate(() => {
+    const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+    const p = g.basement.radioFocus.clone();
+    g.playerRig.worldToLocal(p);
+    return [p.x, p.y, p.z] as [number, number, number];
+  });
+  await placeHandTip(page, 1, handLocal);
+  await waitXRFrames(page, 2);
+  // Controller 0 still wins while alive; disconnect it and the tracked hand's hint must surface.
+  await page.evaluate(() => {
+    const mock = (window as unknown as { __XR_MOCK__: any }).__XR_MOCK__;
+    mock.session.dispatchEvent({ type: 'inputsourceschange', removed: [mock.sources[0]], added: [] });
+  });
+  const hinted = await waitForState(
+    page,
+    (s) => s.xrHint?.includes('Щипок') === true && s.xrHint?.includes('запись') === true,
+    15_000,
+  );
+  expect(hinted.xrHint).toBe('Щипок — включить запись');
+  expect((await getXRMock(page)).connected[0]).toBe(false);
+  expect(errors).toEqual([]);
 });

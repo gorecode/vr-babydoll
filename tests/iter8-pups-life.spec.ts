@@ -113,8 +113,8 @@ test.describe('Итерация 8: жизнь Пупса и ритуал оде�
     expect(Math.abs(sway.bounce)).toBeLessThan(0.03);
     expect(state.pups.limbs.armL.ik, 'IK bend pose keeps its target while walking with Pups').toBe(true);
     for (let i = 0; i < 3; i += 1) {
-      // Root-local IK target round-trips through world space; allow sub-0.1 mm
-      // float drift while still catching a reset or lost manual pose (cm scale).
+      // Root-local IK target round-trips through world space; precision 4 is
+      // < 5e-5 m (0.05 mm) per axis, catching any reset/lost pose (cm scale).
       expect(state.pups.limbs.armL.target![i]).toBeCloseTo(targetBeforeWalk![i], 4);
     }
 

@@ -68,6 +68,9 @@ describe('actions · XR world hint labels', () => {
     expect(actionHint('drawing')).toContain('рисунок');
     expect(actionHint('note')).toContain('записку');
     expect(actionHint('pups')).toContain('Пупса');
+    expect(actionHint('radio', { hands: true })).toMatch(/^Щипок — /);
+    expect(actionHint('radio', { hands: true })).not.toContain('Курок');
+    expect(actionHint('note')).toContain('Курок');
     expect(actionHint(null)).toBe('');
   });
 });
