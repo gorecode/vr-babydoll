@@ -1142,3 +1142,159 @@ test('XR: панель документа выбирает незаслонён�
   await openDrawingAndCheck();
   expect(errors).toEqual([]);
 });
+
+test('XR: записка II у правой стены читается вплотную и с отступом', async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await bootWithFakeXR(page);
+  await enterXR(page);
+  await page.evaluate(() => {
+    const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+    g.playerRig.position.set(0, 0, 0);
+    g.playerRig.rotation.y = 0;
+    g.playerRig.updateMatrixWorld(true);
+  });
+  const notePos = await page.evaluate(() => {
+    const n = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__.basement.getNoteById('note2').mesh.position;
+    return [n.x, n.y, n.z] as [number, number, number];
+  });
+
+  const viewAt = async (head: [number, number, number]): Promise<void> => {
+    await page.evaluate(({ head, target }) => {
+      const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+      const mock = (window as unknown as { __XR_MOCK__: any }).__XR_MOCK__;
+      const dx = target[0] - head[0];
+      const dy = target[1] - head[1];
+      const dz = target[2] - head[2];
+      const len = Math.hypot(dx, dy, dz) || 1;
+      const d = [dx / len, dy / len, dz / len];
+      const vx = 0;
+      const vy = 0;
+      const vz = -1;
+      const crx = vy * d[2] - vz * d[1];
+      const cry = vz * d[0] - vx * d[2];
+      const crz = vx * d[1] - vy * d[0];
+      const dot = vx * d[0] + vy * d[1] + vz * d[2];
+      let qx = crx;
+      let qy = cry;
+      let qz = crz;
+      let qw = 1 + dot;
+      let ql = Math.hypot(qx, qy, qz, qw);
+      if (ql < 1e-6) {
+        qx = 1;
+        qy = 0;
+        qz = 0;
+        qw = 0;
+        ql = 1;
+      }
+      mock.setHeadPose(head, [qx / ql, qy / ql, qz / ql, qw / ql]);
+      g.__xrSkipRender = false;
+    }, { head, target: notePos });
+    await waitXRFrames(page, 2);
+    await page.evaluate(() => {
+      (window as unknown as { __PUPS_GAME__: { __xrSkipRender: boolean } }).__PUPS_GAME__.__xrSkipRender = true;
+    });
+    await waitXRFrames(page, 1);
+  };
+
+  const openNoteAndCheck = async () => {
+    await page.evaluate(() => {
+      const g = (window as unknown as { __PUPS_GAME__: any; __PUPS__: any }).__PUPS_GAME__;
+      g.xr.panel.close();
+      // Fresh note state so readNote(id) opens the note again from the second viewpoint.
+      g.progress.reset();
+      g.basement.restoreNotes();
+      (window as unknown as { __PUPS__: any }).__PUPS__.readNote('note2');
+    });
+    await page.waitForFunction(
+      () => {
+        const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+        return g.xr.panel.isOpen && g.xr.panel.activeDocument?.id === 'note2' && g.xr.panel.mesh.visible;
+      },
+      null,
+      { timeout: 20_000, polling: 100 },
+    );
+    await waitXRFrames(page, 2);
+    return page.evaluate(() => {
+      const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+      const p = g.xr.panel;
+      const mesh = p.mesh;
+      mesh.updateMatrixWorld(true);
+      g.camera.updateMatrixWorld(true);
+      const center = mesh.position.clone();
+      const camPos = g.camera.getWorldPosition(g.camera.position.clone());
+      let blocked = 0;
+      let outside = 0;
+      for (const lx of [-0.35, 0, 0.35]) {
+        for (const ly of [-0.35, 0, 0.35]) {
+          const point = center.clone().set(lx, ly, 0);
+          mesh.localToWorld(point);
+          const local = g.camera.worldToLocal(point.clone());
+          if (local.z > -0.25) outside += 1;
+          const ndcSample = point.clone().project(g.camera);
+          if (ndcSample.z < -1 || ndcSample.z > 1 || Math.abs(ndcSample.x) > 0.98 || Math.abs(ndcSample.y) > 0.98) {
+            outside += 1;
+          }
+          const rayDir = point.clone().sub(camPos);
+          const dist = rayDir.length();
+          rayDir.normalize();
+          g.raycaster.set(camPos, rayDir);
+          g.raycaster.near = 0.01;
+          g.raycaster.far = dist - 0.05;
+          const hit = g.raycaster
+            .intersectObject(g.basement.occluderRoot, true)
+            .some((h: any) => h.object?.isMesh && h.object.visible && h.distance < dist - 0.05);
+          if (hit) blocked += 1;
+        }
+      }
+      const local = g.camera.worldToLocal(center.clone());
+      const ndc = center.clone().project(g.camera);
+      const material = mesh.material as { depthTest: boolean };
+      const state = (window as unknown as { __PUPS__: any }).__PUPS__.getState();
+      return {
+        mode: p.placementMode as string,
+        depthTest: material.depthTest,
+        renderOrder: mesh.renderOrder,
+        center: center.toArray() as [number, number, number],
+        localZ: local.z,
+        ndc: ndc.toArray() as [number, number, number],
+        blocked,
+        outside,
+        title: p.activeDocument?.title as string,
+        text: p.activeDocument?.text as string,
+        hudNoteOpen: state.hud.noteOpen as boolean,
+      };
+    });
+  };
+
+  const check = (result: Awaited<ReturnType<typeof openNoteAndCheck>>): void => {
+    expect(result.title).toContain('Записка II');
+    expect(result.text).toContain('отключили свет');
+    expect(result.hudNoteOpen).toBe(false);
+    expect(result.localZ).toBeLessThan(-0.3);
+    expect(Math.abs(result.ndc[0])).toBeLessThan(0.95);
+    expect(Math.abs(result.ndc[1])).toBeLessThan(0.95);
+    expect(result.outside, 'note center/text samples must be in front and inside the view').toBe(0);
+    if (result.mode === 'world') {
+      expect(result.depthTest).toBe(true);
+      expect(result.blocked).toBe(0);
+    } else {
+      expect(result.mode).toBe('overlay');
+      expect(result.depthTest).toBe(false);
+      expect(result.renderOrder).toBeGreaterThan(0);
+    }
+  };
+
+  // Directly at the right wall: no physical room for a world panel, so it must overlay readably.
+  await viewAt([3.95, 1.6, 0.42]);
+  const nearWall = await openNoteAndCheck();
+  check(nearWall);
+  expect(nearWall.mode).toBe('overlay');
+
+  // Stepped back: the note is readable as well (world placement or overlay fallback).
+  await viewAt([3.2, 1.6, 0.42]);
+  const steppedBack = await openNoteAndCheck();
+  check(steppedBack);
+  expect(errors).toEqual([]);
+});
