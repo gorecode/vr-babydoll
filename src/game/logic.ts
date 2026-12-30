@@ -41,7 +41,7 @@ export const OBJECTIVES: readonly ObjectiveDef[] = [
     id: 'lullaby',
     step: 'V',
     title: 'Убаюкай',
-    hint: 'Води рукой по голове или животику Пупса в колыбели, пока он не уснёт.',
+    hint: 'Води рукой по голове или животику Пупса в колыбели, пока он не уснёт. До сна можно собрать находки: записки, плёнку и рисунок.',
     doneText: 'Пупс уснул.',
   },
 ] as const;
@@ -173,6 +173,7 @@ export interface ExitEpilogueInput {
   notesTotal: number;
   radioHeard: boolean;
   drawingCollected: boolean;
+  tucked?: boolean;
 }
 
 export function loreScore(input: {
@@ -185,26 +186,44 @@ export function loreScore(input: {
   return notes + (input.radioHeard ? 1 : 0) + (input.drawingCollected ? 1 : 0);
 }
 
+function joinRu(parts: string[]): string {
+  if (parts.length === 0) return '';
+  if (parts.length === 1) return parts[0];
+  return `${parts.slice(0, -1).join(', ')} и ${parts[parts.length - 1]}`;
+}
+
+function loreClauses(notes: number, notesTotal: number, radioHeard: boolean, drawingCollected: boolean): string[] {
+  const clauses: string[] = [];
+  if (notes > 0) clauses.push(`прочитал записки ${notes}/${notesTotal}`);
+  if (radioHeard) clauses.push('услышал плёнку');
+  if (drawingCollected) clauses.push('рассмотрел рисунок');
+  return clauses;
+}
+
 /** Pick the exit-screen epilogue from ending variant, trust and collected lore. */
 export function resolveExitEpilogue(input: ExitEpilogueInput): ExitEpilogue {
-  const notes = Math.max(0, Math.min(Math.round(input.notesRead), Math.max(0, Math.round(input.notesTotal))));
-  const score = loreScore(input);
+  const notesTotal = Math.max(0, Math.round(input.notesTotal));
+  const notes = Math.max(0, Math.min(Math.round(input.notesRead), notesTotal));
+  const score = loreScore({ notesRead: notes, notesTotal, radioHeard: input.radioHeard, drawingCollected: input.drawingCollected });
   const richLore = score >= EXIT_LORE_THRESHOLD;
   const warm = input.endingVariant === 'warm';
   const trust = Math.round(input.trust);
   const found: string[] = [];
-  if (notes > 0) found.push(`записки ${notes}/${Math.max(0, input.notesTotal)}`);
+  if (notes > 0) found.push(`записки ${notes}/${notesTotal}`);
   if (input.radioHeard) found.push('плёнка');
   if (input.drawingCollected) found.push('рисунок');
   const summary = found.length ? found.join(' · ') : 'ничего';
+  const clauses = joinRu(loreClauses(notes, notesTotal, input.radioHeard, input.drawingCollected));
+  const tuckedLine = input.tucked
+    ? 'Перед уходом ты укрыл Пупса одеялом.'
+    : 'Одеяло осталось сложенным — Пупс уснул сам, и это тоже нормально.';
 
   if (warm && richLore) {
     return {
       variant: 'warm-lore',
       kicker: 'Тёплый финал · история услышана',
-      text:
-        'Ты узнал голос с плёнки, рассмотрел рисунок и прочитал записки. За спиной дверь закрывается тихо-тихо: Пупс спит, и подвал отпускает и тебя, и свою историю. Свет наверху кажется родным.',
-      afterword: `Ты унёс с собой историю подвала (${summary}). Пупс доверял тебе (${trust}) и запомнил тёплые руки.`,
+      text: `Ты ${clauses}. За спиной дверь закрывается тихо-тихо: Пупс спит, и подвал отпускает и тебя, и то, что ты успел узнать. Свет наверху кажется родным.`,
+      afterword: `Ты унёс с собой историю подвала (${summary}). Пупс доверял тебе (${trust}) и запомнил тёплые руки. ${tuckedLine}`,
     };
   }
   if (warm) {
@@ -213,16 +232,15 @@ export function resolveExitEpilogue(input: ExitEpilogueInput): ExitEpilogue {
       kicker: 'Тёплый финал · тихий шаг',
       text:
         'Тёплый свет остался позади. Пупс тихо спит в колыбели, и дверь за спиной закрывается сама. Ты унёс с собой только память о его маленькой ладони.',
-      afterword: `Ты ушёл тихо, не узнав историю подвала до конца. Доверие Пупса — ${trust}.`,
+      afterword: `Ты ушёл тихо, не узнав историю подвала до конца. Доверие Пупса — ${trust}. ${tuckedLine}`,
     };
   }
   if (richLore) {
     return {
       variant: 'bitter-lore',
       kicker: 'Горький финал · голоса подвала',
-      text:
-        'Ты услышал плёнку, увидел рисунок и прочитал записки — теперь ты знаешь, кем была нянечка и почему дверь открылась именно сейчас. Но за спиной всё ещё плачет тот, кого ты не удержал на руках.',
-      afterword: `Ты узнал историю подвала (${summary}), но Пупс всё ещё ждёт бережных рук. Доверие — ${trust}.`,
+      text: `Ты ${clauses} — теперь ты знаешь больше о подвале и о том, почему дверь открылась именно сейчас. Но за спиной всё ещё плачет тот, кого ты не удержал на руках.`,
+      afterword: `Ты узнал историю подвала (${summary}), но Пупс всё ещё ждёт бережных рук. Доверие — ${trust}. ${tuckedLine}`,
     };
   }
   return {
@@ -230,7 +248,7 @@ export function resolveExitEpilogue(input: ExitEpilogueInput): ExitEpilogue {
     kicker: 'Горький финал · один шаг',
     text:
       'Ты вышел из подвала, но тихий плач всё ещё звучит за спиной. Дверь закрылась, а Пупс остался ждать кого-то более бережного.',
-    afterword: `Ты ушёл, так и не узнав, кем была нянечка. Доверие Пупса — ${trust}.`,
+    afterword: `Ты ушёл, не собрав всех следов подвала. Доверие Пупса — ${trust}. ${tuckedLine}`,
   };
 }
 
@@ -528,7 +546,7 @@ export class GameProgress {
   /** Advances the tape; returns true on the frame the recording ends. */
   advanceRadio(dt: number): boolean {
     if (!this.radioPlaying) return false;
-    this.radioElapsed = Math.min(RADIO.durationSeconds, this.radioElapsed + Math.max(0, Math.min(dt, 0.1)));
+    this.radioElapsed = Math.min(RADIO.durationSeconds, this.radioElapsed + Math.max(0, Math.min(dt, 0.5)));
     if (this.radioElapsed >= RADIO.durationSeconds) {
       this.radioPlaying = false;
       return true;

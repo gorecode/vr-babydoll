@@ -2,6 +2,7 @@ import { expect, Page } from '@playwright/test';
 
 export interface PupsState {
   phase: 'loading' | 'title' | 'playing';
+  photoMode: boolean;
   quality: string;
   muted: boolean;
   elapsedRun: number;
@@ -69,6 +70,16 @@ export interface PupsState {
   nearExitDoor: boolean;
   hands: { loaded: boolean; usingFallback: boolean };
   xrActive: boolean;
+  xrHint?: string;
+  tuck?: {
+    covered: boolean;
+    progress: number;
+    count: number;
+    pulse: number;
+    aim: boolean;
+    highlight?: boolean;
+  };
+  life?: unknown;
 }
 
 export interface ProjectedPoint {

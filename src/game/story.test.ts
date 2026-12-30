@@ -156,5 +156,97 @@ describe('Exit epilogue variants', () => {
     expect(notesOnly.variant).toBe('bitter-lore');
     expect(notesOnly.afterword).toContain('записки 2/3');
     expect(notesOnly.afterword).toContain('41');
+    // Two notes alone must never claim the tape or drawing was found.
+    const notesText = `${notesOnly.kicker} ${notesOnly.text} ${notesOnly.afterword}`.toLowerCase();
+    expect(notesText).not.toContain('плёнк');
+    expect(notesText).not.toContain('рисун');
+  });
+
+  it('never mentions unfound lore across all ending/notes/radio/drawing combinations', () => {
+    for (const endingVariant of ['warm', 'bitter'] as const) {
+      for (let notesRead = 0; notesRead <= 3; notesRead += 1) {
+        for (const radioHeard of [false, true]) {
+          for (const drawingCollected of [false, true]) {
+            const out = resolveExitEpilogue({
+              endingVariant,
+              trust: 50,
+              notesRead,
+              notesTotal: 3,
+              radioHeard,
+              drawingCollected,
+            });
+            const all = `${out.kicker} ${out.text} ${out.afterword}`.toLowerCase();
+            const rich = notesRead + (radioHeard ? 1 : 0) + (drawingCollected ? 1 : 0) >= EXIT_LORE_THRESHOLD;
+            expect(out.variant).toBe(`${endingVariant}-${rich ? 'lore' : 'quiet'}`);
+            if (!radioHeard) expect(all).not.toContain('плёнк');
+            if (!drawingCollected) expect(all).not.toContain('рисун');
+            if (notesRead === 0) expect(all).not.toContain('записк');
+            if (rich && radioHeard) expect(out.afterword).toContain('плёнка');
+            if (rich && drawingCollected) expect(out.afterword).toContain('рисунок');
+            if (rich && notesRead > 0) expect(out.afterword).toContain(`записки ${notesRead}/3`);
+            // No false trust numbers in the afterword.
+            expect(out.afterword).toContain('50');
+            // Quiet variants must not imply uncollected lore either.
+            if (!rich) expect(out.text.toLowerCase()).not.toMatch(/плёнк|рисун|записк/);
+          }
+        }
+      }
+    }
+  });
+
+  it('reports tucked state in the epilogue without changing trust or variant', () => {
+    const baseInput = {
+      endingVariant: 'warm' as const,
+      trust: 70,
+      notesRead: 2,
+      notesTotal: 3,
+      radioHeard: false,
+      drawingCollected: false,
+    };
+    const tucked = resolveExitEpilogue({ ...baseInput, tucked: true });
+    const notTucked = resolveExitEpilogue({ ...baseInput, tucked: false });
+    expect(tucked.variant).toBe(notTucked.variant);
+    expect(tucked.afterword).toContain('укрыл');
+    expect(tucked.afterword).not.toContain('не укрывал');
+    expect(notTucked.afterword).not.toContain('ты укрыл');
+    expect(notTucked.afterword).toContain('Одеяло осталось сложенным');
+  });
+
+  it('radio timing runs on the active playback clock across low and high FPS', () => {
+    for (const fps of [10, 15, 60]) {
+      const model = new GameProgress();
+      model.startRadio();
+      const dt = 1 / fps;
+      let frames = 0;
+      let ended = false;
+      while (!ended && frames < fps * 30) {
+        ended = model.advanceRadio(dt);
+        frames += 1;
+      }
+      expect(ended, `radio should end at ${fps} FPS`).toBe(true);
+      expect(frames).toBeLessThanOrEqual(Math.ceil(RADIO.durationSeconds * fps) + 1);
+      expect(model.radioElapsed).toBe(RADIO.durationSeconds);
+    }
+    // A slow frame burst (e.g. 5 FPS / 0.2 s) still tracks real time instead of stalling.
+    const slow = new GameProgress();
+    slow.startRadio();
+    let ended = false;
+    let frames = 0;
+    while (!ended && frames < 120) {
+      ended = slow.advanceRadio(0.2);
+      frames += 1;
+    }
+    expect(ended).toBe(true);
+    expect(frames).toBeLessThanOrEqual(62);
+  });
+});
+
+describe('Gameplay hint: findings before sleep', () => {
+  it('the lullaby objective gently mentions that lore is available before sleep', async () => {
+    const { OBJECTIVES } = await import('./logic');
+    const lullaby = OBJECTIVES.find((o) => o.id === 'lullaby');
+    expect(lullaby).toBeTruthy();
+    expect(lullaby!.hint.toLowerCase()).toContain('наход');
+    expect(lullaby!.hint.toLowerCase()).toContain('до сна');
   });
 });

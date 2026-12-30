@@ -545,4 +545,99 @@ test.describe('WebXR mock-стенд', () => {
     expect((await getState(page)).endingShown).toBe(true);
     expect(errors).toEqual([]);
   });
+
+  test('XR: рисунок и плёнка лучом, сон → укрывание одеялом → выход через дверь без снятия шлема', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await bootWithFakeXR(page);
+    await page.evaluate(() => {
+      (window as unknown as { __PUPS__: { teleport: (x: number, z: number, yaw: number, pitch: number) => void } }).__PUPS__.teleport(0.6, 1.3, 0, -0.4);
+    });
+    await enterXR(page);
+
+    const aimLocal = async (
+      worldTarget: [number, number, number],
+      origin: [number, number, number] = [0.2, 1.15, -0.15],
+      index = 1,
+    ): Promise<void> => {
+      const base = await playerRigPos(page);
+      const local: [number, number, number] = [worldTarget[0] - base[0], worldTarget[1] - base[1], worldTarget[2] - base[2]];
+      await setControllerAim(page, index, origin, local);
+      await waitXRFrames(page, 2);
+    };
+    const select = async (index = 1): Promise<void> => {
+      await sendSelect(page, 'start', index);
+      await waitXRFrames(page, 1);
+      await sendSelect(page, 'end', index);
+      await waitXRFrames(page, 2);
+    };
+    const worldPoint = async (kind: 'drawing' | 'radio' | 'blanket' | 'door'): Promise<[number, number, number]> =>
+      page.evaluate((k) => {
+        const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+        if (k === 'drawing') {
+          const p = g.basement.drawingFocus;
+          return [p.x, p.y, p.z] as [number, number, number];
+        }
+        if (k === 'radio') {
+          const p = g.basement.radioFocus;
+          return [p.x, p.y, p.z] as [number, number, number];
+        }
+        if (k === 'blanket') return [-2.9, 0.7, -2.35] as [number, number, number];
+        return [2.55, 1.05, -3.72] as [number, number, number];
+      }, kind);
+
+    // Child's drawing via controller ray.
+    await aimLocal(await worldPoint('drawing'));
+    await select();
+    await waitForState(page, (s) => s.progress.drawingCollected, 15_000);
+
+    // Tape recorder via controller ray (start, then stop).
+    await aimLocal(await worldPoint('radio'));
+    await waitForState(page, (s) => (s as unknown as { xrHint?: string }).xrHint?.includes('включить') === true, 15_000);
+    await select();
+    await waitForState(page, (s) => s.progress.radioHeard && s.progress.radioPlaying, 15_000);
+    await aimLocal(await worldPoint('radio'));
+    await select();
+    await waitForState(page, (s) => !s.progress.radioPlaying, 15_000);
+
+    // Sleep in cradle, tuck with the controller, then exit through the door while staying in XR.
+    await page.evaluate(() => {
+      const api = (window as unknown as { __PUPS__: { sleepInCradle: () => void } }).__PUPS__;
+      api.sleepInCradle();
+      const g = (window as unknown as { __PUPS_GAME__: { playerRig: { position: { set: (x: number, y: number, z: number) => void } } } }).__PUPS_GAME__;
+      g.playerRig.position.set(-2.9, 0, -1.5);
+    });
+    await waitForState(page, (s) => s.progress.asleep, 15_000);
+    await aimLocal(await worldPoint('blanket'));
+    await waitForState(page, (s) => (s as unknown as { xrHint?: string }).xrHint?.includes('укрыть') === true, 15_000);
+    await select();
+    const tucked = await waitForState(page, (s) => s.tuck?.covered === true, 15_000);
+    expect(tucked.tuck?.highlight).toBe(false);
+
+    // Second (voluntary) tuck via tracked-hand pinch near the blanket.
+    await enableHands(page, 1);
+    await waitXRFrames(page, 2);
+    await placeHandTip(page, 1, [0, 0.72, -0.85]);
+    await waitXRFrames(page, 2);
+    await waitForState(page, (s) => (s as unknown as { xrHint?: string }).xrHint?.includes('поправить') === true, 15_000);
+    await select(1);
+    await waitForState(page, (s) => s.tuck?.covered === true && s.tuck?.count === 2, 15_000);
+
+    await page.evaluate(() => {
+      const g = (window as unknown as { __PUPS_GAME__: { playerRig: { position: { set: (x: number, y: number, z: number) => void } } } }).__PUPS_GAME__;
+      g.playerRig.position.set(2.55, 0, -3.05);
+    });
+    await aimLocal(await worldPoint('door'), [0.1, 1.15, -0.3], 0);
+    await waitForState(page, (s) => (s as unknown as { xrHint?: string }).xrHint?.includes('выйти') === true, 15_000);
+    await select(0);
+    const exited = await waitForState(page, (s) => s.exitShown && s.hud.exitOpen && s.xrActive, 15_000);
+    expect((exited as unknown as { xrHint?: string }).xrHint).toContain('вышел');
+
+    await endXRSession(page);
+    await waitForState(page, (s) => !s.xrActive, 10_000);
+    await expect(page.locator('#exit-screen')).toBeVisible();
+    await expect(page.locator('#ending-screen')).toBeHidden();
+    expect(errors).toEqual([]);
+  });
 });

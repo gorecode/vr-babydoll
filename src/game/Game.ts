@@ -1,7 +1,9 @@
 import {
   ACESFilmicToneMapping,
+  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
+  CanvasTexture,
   Clock,
   DoubleSide,
   Euler,
@@ -10,6 +12,7 @@ import {
   LineBasicMaterial,
   MathUtils,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
   PCFSoftShadowMap,
   PerspectiveCamera,
@@ -18,6 +21,8 @@ import {
   Raycaster,
   Scene,
   ShaderMaterial,
+  Sprite,
+  SpriteMaterial,
   SRGBColorSpace,
   Vector2,
   Vector3,
@@ -32,6 +37,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { audio } from '../audio/AudioEngine';
 import { Hud, QualityMode } from '../ui/Hud';
 import { Basement, DrawingMarker, NoteMarker, RadioMarker } from './Basement';
+import { actionHint, resolveWorldAction, WorldActionKind, WorldActionFlags } from './actions';
 import { HandRig, HandsAsset, loadHandsAsset, orientHand } from './Hands';
 import { bootProgress, bootText } from './boot';
 import type { LoadProgress } from './loadProgress';
@@ -270,6 +276,7 @@ export class Game {
     elapsedSeconds: number;
     radioHeard: boolean;
     drawingCollected: boolean;
+    tucked: boolean;
   } | null = null;
   private epilogue = false;
   private exitShown = false;
@@ -287,6 +294,12 @@ export class Game {
   // rigged Blender hands asset
   private handsAsset: HandsAsset | null = null;
   private handsUsingFallback = false;
+
+  // XR world-space action hint (in-world menu for controller/hand users)
+  private xrHintText = '';
+  private xrHintSprite: Sprite | null = null;
+  private xrHintCanvas: HTMLCanvasElement | null = null;
+  private xrHintTexture: CanvasTexture | null = null;
 
   // quality / audio
   private quality: QualityMode = 'high';
@@ -393,7 +406,7 @@ export class Game {
     this.renderer.setPixelRatio(this.basePixelRatio);
     canvasHost.appendChild(this.renderer.domElement);
     this.renderer.domElement.setAttribute('aria-label', 'Сцена подвала с Пупсом');
-    this.renderer.domElement.tabIndex = 0;
+    this.renderer.domElement.tabIndex = -1;
 
     this.scene.background = null;
     this.camera = new PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.03, 60);
@@ -457,6 +470,7 @@ export class Game {
       onPhotoToggle: () => this.togglePhotoMode(),
       onDrawingClose: () => this.closeDrawing(),
       onRadioStop: () => this.stopRadio(),
+      onRadioTranscript: () => this.toggleRadioTranscriptRead(),
       onPhotoHandsToggle: () => this.togglePhotoHands(),
       onPhotoSave: () => this.requestPhotoSave(),
     });
@@ -944,9 +958,10 @@ export class Game {
     this.hud.setHandMode('stroke');
   }
 
-  /** Player has stayed after the ending and reached the open doorway. */
+  /** Player has stayed after the ending (or is in XR after sleep) and reached the open doorway. */
   private isAtExitDoor(): boolean {
-    return isAtExitDoor(this.playerPos.x, this.playerPos.z, this.epilogue, this.progress.asleep);
+    const p = this.playerWorldPos();
+    return isAtExitDoor(p.x, p.z, this.epilogue || (this.xrActive && this.progress.asleep), this.progress.asleep);
   }
 
   /** Does the current pointer NDC ray hit the open doorway plane? */
@@ -955,8 +970,42 @@ export class Game {
     return rayHitsDoorPlane(this.raycaster.ray.origin, this.raycaster.ray.direction);
   }
 
+  private rayAimsAtBlanket(origin: { x: number; y: number; z: number }, direction: { x: number; y: number; z: number }): boolean {
+    if (!this.pups.isInCradle) return false;
+    const cx = CRADLE_POSITION.x;
+    const cy = CRADLE_POSITION.y + 0.06;
+    const cz = CRADLE_POSITION.z + 0.05;
+    const ox = origin.x - cx;
+    const oy = origin.y - cy;
+    const oz = origin.z - cz;
+    const t = -(ox * direction.x + oy * direction.y + oz * direction.z);
+    if (t < 0) return false;
+    const closestSq = ox * ox + oy * oy + oz * oz - t * t;
+    return closestSq <= 0.38 * 0.38;
+  }
+
+  /** Flag bag for the shared action priority table (see actions.ts). */
+  private actionFlags(partial: Partial<WorldActionFlags> = {}): WorldActionFlags {
+    return {
+      asleep: this.progress.asleep,
+      xrActive: this.xrActive,
+      epilogue: this.epilogue,
+      nearDoor: this.isAtExitDoor(),
+      aimsDoor: false,
+      inCradle: this.pups.isInCradle,
+      nearCradle: this.nearCradle(),
+      aimsBlanket: false,
+      hoverDrawing: false,
+      hoverRadio: false,
+      hoverNote: false,
+      pupsTarget: false,
+      ...partial,
+    };
+  }
+
   private leaveThroughDoor(): void {
-    if (this.exitShown || !this.epilogue || !this.progress.asleep) return;
+    if (this.exitShown || !this.progress.asleep) return;
+    if (!this.epilogue && !this.xrActive) return;
     this.exitShown = true;
     this.epilogue = false;
     this.keys.clear();
@@ -971,7 +1020,7 @@ export class Game {
     this.stopRadio();
     this.setPhotoMode(false);
     this.hud.setEpilogueHint(false);
-    this.basement.flickerBurst(0.5);
+    this.triggerFlicker(0.5);
     audio.playSfx('door', { volume: 0.9, pan: this.panForPoint(DOOR.x, 1.1, DOOR.z, 0.7) });
     const snap = this.progress.snapshot();
     const summary = {
@@ -982,6 +1031,7 @@ export class Game {
       elapsedSeconds: this.elapsedRun,
       radioHeard: snap.radioHeard,
       drawingCollected: snap.drawingCollected,
+      tucked: this.tuckRitual.covered,
     };
     this.hud.showExit(summary);
   }
@@ -1002,16 +1052,7 @@ export class Game {
     if (!this.pups.isInCradle) return false;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
     const ray = this.raycaster.ray;
-    const cx = CRADLE_POSITION.x;
-    const cy = CRADLE_POSITION.y + 0.06;
-    const cz = CRADLE_POSITION.z + 0.05;
-    const ox = ray.origin.x - cx;
-    const oy = ray.origin.y - cy;
-    const oz = ray.origin.z - cz;
-    const t = -(ox * ray.direction.x + oy * ray.direction.y + oz * ray.direction.z);
-    if (t < 0) return false;
-    const closestSq = ox * ox + oy * oy + oz * oz - t * t;
-    return closestSq <= 0.38 * 0.38;
+    return this.rayAimsAtBlanket(ray.origin, ray.direction);
   }
 
   private tuckPups(): void {
@@ -1053,7 +1094,12 @@ export class Game {
 
   private updateTuckAndBlanket(dt: number): void {
     this.tuckRitual.update(dt, this.progress.asleep);
-    this.blanket.update(this.tuckRitual.progress, this.visualTime, this.tuckRitual.pulse);
+    this.blanket.update(
+      this.tuckRitual.progress,
+      this.visualTime,
+      this.tuckRitual.pulse,
+      this.progress.asleep && !this.tuckRitual.covered && this.pups.isInCradle,
+    );
   }
 
   private closeNote(): void {
@@ -1118,10 +1164,10 @@ export class Game {
     if (!this.progress.startRadio()) return;
     audio.startTape();
     this.basement.setRadioActive(true);
-    this.basement.flickerBurst(0.25);
+    this.triggerFlicker(0.25);
     const focus = this.basement.radioFocus;
     audio.playSfx('paper', { volume: 0.22, pan: this.panForPoint(focus.x, focus.y, focus.z, 0.8) });
-    this.hud.showRadioTranscript();
+    this.hud.showRadioTranscript(true);
     this.processProgressEvents();
   }
 
@@ -1130,6 +1176,14 @@ export class Game {
     audio.stopTape();
     this.basement.setRadioActive(false);
     this.hud.hideRadioTranscript();
+  }
+
+  /** Re-open the transcript of an already heard tape without playing audio again. */
+  private toggleRadioTranscriptRead(): void {
+    if (!this.progress.radioHeard || this.progress.radioPlaying) return;
+    if (this.phase !== 'playing' || this.hud.isModalOpen || this.hud.isPaused || this.xrActive) return;
+    if (this.hud.isRadioOpen) this.hud.hideRadioTranscript();
+    else this.hud.showRadioTranscript(false);
   }
 
   private nearestNote(): NoteMarker | null {
@@ -1201,7 +1255,7 @@ export class Game {
     this.progress.beginCarry(wasInCradle);
     this.pups.react('surprise');
     this.basement.setCradleHighlight(true);
-    this.basement.flickerBurst(0.35);
+    this.triggerFlicker(0.35);
     audio.playSfx('grab', { volume: 0.6, pan: this.pupsPan() });
     this.processProgressEvents();
   }
@@ -1219,11 +1273,20 @@ export class Game {
 
   private onPupsLanded(hard: boolean): void {
     audio.playSfx('thud', { volume: hard ? 0.95 : 0.5, pan: this.pupsPan() });
-    this.basement.flickerBurst(hard ? 0.8 : 0.3);
+    this.triggerFlicker(hard ? 0.8 : 0.3);
     if (hard) this.addShake(0.45, 0.55);
   }
 
+  private prefersReducedMotion(): boolean {
+    return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  }
+
+  private triggerFlicker(seconds: number): void {
+    if (!this.prefersReducedMotion()) this.basement.flickerBurst(seconds);
+  }
+
   private addShake(intensity: number, duration: number): void {
+    if (this.prefersReducedMotion()) return;
     if (intensity >= this.shakeIntensity || this.shakeTime >= this.shakeDuration) {
       this.shakeIntensity = intensity;
       this.shakeDuration = duration;
@@ -1261,12 +1324,12 @@ export class Game {
         this.pups.react('giggle');
         audio.playSfx('giggle', { volume: 0.9, pan: this.pupsPan() });
         this.hud.toast('Пупс заливисто смеётся!', 'good', 2400);
-        this.basement.flickerBurst(0.3);
+        this.triggerFlicker(0.3);
         break;
       case 'cry':
         this.pups.react('cry');
         audio.playSfx('cry', { volume: 0.9, pan: this.pupsPan() });
-        this.basement.flickerBurst(1.3);
+        this.triggerFlicker(1.3);
         this.addShake(0.3, 0.45);
         break;
       case 'sleep':
@@ -1282,6 +1345,7 @@ export class Game {
           elapsedSeconds: this.elapsedRun,
           radioHeard: snap.radioHeard,
           drawingCollected: snap.drawingCollected,
+          tucked: this.tuckRitual.covered,
         };
         break;
       }
@@ -1289,8 +1353,7 @@ export class Game {
         this.hud.bumpTrust('good');
         break;
       case 'lore':
-        if (event.id === 'radio' && event.first) this.hud.toast(RADIO.toast, 'good', 3200);
-        else if (event.id === 'drawing' && event.first) this.hud.toast(DRAWING.toast, 'good', 2600);
+        if (event.id === 'drawing' && event.first) this.hud.toast(DRAWING.toast, 'good', 2600);
         break;
       case 'carry-start':
       case 'carry-end':
@@ -1306,7 +1369,7 @@ export class Game {
     this.hoverAnchor = null;
     this.basement.setCradleHighlight(false);
     this.basement.setDoorTarget(true);
-    this.basement.flickerBurst(0.8);
+    this.triggerFlicker(0.8);
     this.lampOverride = 0.36;
     audio.playSfx('success', { volume: 0.5, pan: this.cradlePan() });
     audio.startMusicBox();
@@ -1490,48 +1553,51 @@ export class Game {
     if (this.photoMode) return;
     // refresh pointer position from the event (pointermove may not have fired on touch input)
     this.onPointerMove(e);
-    if (this.progress.asleep) {
-      if (this.epilogue && this.isAtExitDoor() && this.aimsAtExitDoor()) {
-        this.leaveThroughDoor();
-      } else if (this.pups.isInCradle && this.nearCradle() && this.aimsAtBlanket()) {
-        this.tuckPups();
-      }
-      return;
-    }
     if (this.grab) return;
     void this.unlockAudio();
-    if (this.hoverDrawing) {
-      const d = this.cameraWorldPos(this._v2).distanceTo(this.hoverDrawing.mesh.position);
-      if (d <= 3.5) {
-        this.readDrawing();
-        return;
-      }
-    }
-    if (this.hoverRadio) {
-      const focus = this.basement.radioFocus;
-      const d = this.cameraWorldPos(this._v2).distanceTo(focus);
-      if (d <= 3.5) {
-        this.toggleRadio();
-        return;
-      }
-    }
-    if (this.hoverNote) {
-      const d = this.cameraWorldPos(this._v2).distanceTo(this.hoverNote.mesh.position);
-      if (d <= 3.4) {
-        this.readNote(this.hoverNote.id);
-        return;
-      }
-    }
-    // Re-pick for grab (exclude tickle-only anchors).
+    const cam = this.cameraWorldPos(this._v2);
+    const drawingOk = !!this.hoverDrawing && cam.distanceTo(this.hoverDrawing.mesh.position) <= 3.5;
+    const radioOk = !!this.hoverRadio && cam.distanceTo(this.basement.radioFocus) <= 3.5;
+    const noteOk = !!this.hoverNote && cam.distanceTo(this.hoverNote.mesh.position) <= 3.4;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const grabPick = this.pups.pick(this.raycaster.ray, true);
-    if (grabPick) {
-      const dist = this.cameraWorldPos(this._v2).distanceTo(grabPick.point);
-      if (dist > 3.2) {
-        this.hud.toast('Подойди ближе к Пупсу', 'info', 1600);
-        return;
-      }
+    const grabPick = this.progress.asleep ? null : this.pups.pick(this.raycaster.ray, true);
+    const grabDist = grabPick ? cam.distanceTo(grabPick.point) : Infinity;
+    const action = resolveWorldAction(
+      this.actionFlags({
+        aimsDoor: this.progress.asleep && this.aimsAtExitDoor(),
+        aimsBlanket: this.progress.asleep && this.aimsAtBlanket(),
+        hoverDrawing: drawingOk,
+        hoverRadio: radioOk,
+        hoverNote: noteOk,
+        pupsTarget: !!grabPick && grabDist <= 3.2,
+      }),
+    );
+    if (action === 'exit-door') {
+      this.leaveThroughDoor();
+      return;
+    }
+    if (action === 'tuck') {
+      this.tuckPups();
+      return;
+    }
+    if (action === 'drawing') {
+      this.readDrawing();
+      return;
+    }
+    if (action === 'radio') {
+      this.toggleRadio();
+      return;
+    }
+    if (action === 'note' && this.hoverNote) {
+      this.readNote(this.hoverNote.id);
+      return;
+    }
+    if (action === 'pups' && grabPick) {
       this.startGrab(grabPick.anchor, grabPick.point);
+      return;
+    }
+    if (!this.progress.asleep && grabPick && grabDist > 3.2) {
+      this.hud.toast('Подойди ближе к Пупсу', 'info', 1600);
     }
   }
 
@@ -1551,6 +1617,20 @@ export class Game {
 
   // ─────────────────────────── touch controls ───────────────────────────
 
+  private beginTouchLook(e: PointerEvent): void {
+    try {
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+    } catch {
+      // pointer capture is optional
+    }
+    this.touchPointerId = e.pointerId;
+    this.touchKind = 'look';
+    this.touchHoverActive = false;
+    this.looking = true;
+    this.lastLookX = e.clientX;
+    this.lastLookY = e.clientY;
+  }
+
   private onTouchDown(e: PointerEvent): void {
     if (this.phase !== 'playing' || this.xrActive || this.hud.isModalOpen || this.hud.isPaused) return;
     if (this.touchPointerId !== null) return;
@@ -1558,69 +1638,66 @@ export class Game {
     this.hoverFromMouse = false;
     this.updatePointerFromClient(e.clientX, e.clientY);
     void this.unlockAudio();
-    if (this.progress.asleep && this.epilogue && this.isAtExitDoor() && this.aimsAtExitDoor()) {
+    // Photo mode is look-only: world actions (door, blanket, radio, Pups) must never fire.
+    if (this.photoMode) {
+      this.beginTouchLook(e);
+      return;
+    }
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const cam = this.cameraWorldPos(this._v2);
+    const drawingHit = this.progress.asleep ? null : this.basement.pickDrawing(this.raycaster);
+    const drawingOk = !!drawingHit && cam.distanceTo(drawingHit.mesh.position) <= 3.5;
+    const radioHit = this.progress.asleep ? null : this.basement.pickRadio(this.raycaster);
+    const radioOk = !!radioHit && cam.distanceTo(this.basement.radioFocus) <= 3.5;
+    const noteHit = this.progress.asleep ? null : this.basement.pickNote(this.raycaster);
+    const noteOk = !!noteHit && cam.distanceTo(noteHit.mesh.position) <= 3.4;
+    const grabPick = this.progress.asleep ? null : this.pups.pick(this.raycaster.ray, true);
+    const strokePick = this.progress.asleep || this.handMode === 'grab' ? null : this.pups.pick(this.raycaster.ray, false);
+    const babyDist = cam.distanceTo(this.pups.root.position);
+    const inReach = babyDist < 2.55 || this.pups.isCarried;
+    const grabInReach = this.handMode === 'grab' && !!grabPick && cam.distanceTo(grabPick.point) <= 3.2;
+    const strokeReady = this.handMode === 'stroke' && !!strokePick && inReach;
+    const action = resolveWorldAction(
+      this.actionFlags({
+        aimsDoor: this.progress.asleep && this.aimsAtExitDoor(),
+        aimsBlanket: this.progress.asleep && this.aimsAtBlanket(),
+        hoverDrawing: drawingOk,
+        hoverRadio: radioOk,
+        hoverNote: noteOk,
+        pupsTarget: grabInReach || strokeReady,
+      }),
+    );
+    if (action === 'exit-door') {
       this.leaveThroughDoor();
       return;
     }
-    if (!this.photoMode && this.progress.asleep && this.pups.isInCradle && this.nearCradle() && this.aimsAtBlanket()) {
+    if (action === 'tuck') {
       this.tuckPups();
       return;
     }
-    if (this.photoMode || this.progress.asleep) {
-      try {
-        this.renderer.domElement.setPointerCapture(e.pointerId);
-      } catch {
-        // pointer capture is optional
-      }
-      this.touchPointerId = e.pointerId;
-      this.touchKind = 'look';
-      this.touchHoverActive = false;
-      this.looking = true;
-      this.lastLookX = e.clientX;
-      this.lastLookY = e.clientY;
-      return;
-    }
-    try {
-      this.renderer.domElement.setPointerCapture(e.pointerId);
-    } catch {
-      // pointer capture is optional
-    }
-    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const drawingHit = this.basement.pickDrawing(this.raycaster);
-    if (drawingHit && this.cameraWorldPos(this._v2).distanceTo(drawingHit.mesh.position) <= 3.5) {
+    if (action === 'drawing') {
       this.readDrawing();
       return;
     }
-    const radioHit = this.basement.pickRadio(this.raycaster);
-    if (radioHit && this.cameraWorldPos(this._v2).distanceTo(this.basement.radioFocus) <= 3.5) {
+    if (action === 'radio') {
       this.toggleRadio();
       return;
     }
-    const noteHit = this.basement.pickNote(this.raycaster);
-    if (noteHit && this.cameraWorldPos(this._v2).distanceTo(noteHit.mesh.position) <= 3.4) {
+    if (action === 'note' && noteHit) {
       this.readNote(noteHit.id);
       return;
     }
-    if (this.handMode === 'grab') {
-      const grabPick = this.pups.pick(this.raycaster.ray, true);
-      if (grabPick) {
-        const dist = this.cameraWorldPos(this._v2).distanceTo(grabPick.point);
-        if (dist > 3.2) {
-          this.hud.toast('Подойди ближе к Пупсу', 'info', 1600);
+    if (action === 'pups') {
+      if (this.handMode === 'grab') {
+        if (grabPick) {
+          this.touchPointerId = e.pointerId;
+          this.touchKind = 'grab';
+          this.touchHoverActive = false;
+          this.hasPrevGesturePoint = false;
+          this.startGrab(grabPick.anchor, grabPick.point);
           return;
         }
-        this.touchPointerId = e.pointerId;
-        this.touchKind = 'grab';
-        this.touchHoverActive = false;
-        this.hasPrevGesturePoint = false;
-        this.startGrab(grabPick.anchor, grabPick.point);
-        return;
-      }
-    } else {
-      const pick = this.pups.pick(this.raycaster.ray, false);
-      const babyDist = this.cameraWorldPos(this._v2).distanceTo(this.pups.root.position);
-      const inReach = babyDist < 2.55 || this.pups.isCarried;
-      if (pick && inReach) {
+      } else {
         this.touchPointerId = e.pointerId;
         this.touchKind = 'stroke';
         this.touchHoverActive = true;
@@ -1629,13 +1706,20 @@ export class Game {
         return;
       }
     }
+    if (this.progress.asleep) {
+      // Asleep/epilogue non-action taps only look around.
+      this.beginTouchLook(e);
+      return;
+    }
+    if (this.handMode === 'grab' && grabPick) {
+      const dist = cam.distanceTo(grabPick.point);
+      if (dist > 3.2) {
+        this.hud.toast('Подойди ближе к Пупсу', 'info', 1600);
+        return;
+      }
+    }
     // Empty scene space: the finger drags the camera.
-    this.touchPointerId = e.pointerId;
-    this.touchKind = 'look';
-    this.touchHoverActive = false;
-    this.looking = true;
-    this.lastLookX = e.clientX;
-    this.lastLookY = e.clientY;
+    this.beginTouchLook(e);
   }
 
   private onTouchMove(e: PointerEvent): void {
@@ -1784,9 +1868,17 @@ export class Game {
     }
   }
 
+  private isInteractiveTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    if (target === this.renderer.domElement) return false;
+    return !!target.closest('button, a[href], input, select, textarea, [role="button"], [tabindex]');
+  }
+
   private onKeyDown(e: KeyboardEvent): void {
     const code = e.code;
-    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(code)) {
+    const interactive = this.isInteractiveTarget(e.target);
+    if (interactive && (code === 'Space' || code === 'Enter' || code === 'Tab')) return;
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) {
       if (this.phase === 'playing' && !this.hud.isModalOpen) e.preventDefault();
     }
     if (e.repeat) return;
@@ -1834,6 +1926,9 @@ export class Game {
       case 'KeyM':
         this.toggleSound();
         break;
+      case 'KeyT':
+        this.toggleRadioTranscriptRead();
+        break;
       case 'KeyH':
       case 'F1':
         if (this.grab) {
@@ -1844,7 +1939,6 @@ export class Game {
         this.hud.openHelp();
         this.keys.clear();
         break;
-      case 'Tab':
       case 'KeyQ':
         if (!this.grab && !this.pups.isCarried) {
           this.activeHand = this.activeHand === 'R' ? 'L' : 'R';
@@ -1889,35 +1983,28 @@ export class Game {
 
   private handleInteract(): void {
     if (this.phase !== 'playing' || this.grab) return;
-    if (this.epilogue && this.progress.asleep) {
-      if (this.isAtExitDoor()) {
-        this.leaveThroughDoor();
-        return;
-      }
-      if (this.pups.isInCradle && this.nearCradle()) this.tuckPups();
-      return;
-    }
     if (this.progress.asleep) {
-      if (this.pups.isInCradle && this.nearCradle()) this.tuckPups();
-      return;
-    }
-    if (this.hoverDrawing) {
-      this.readDrawing();
-      return;
-    }
-    if (this.hoverRadio) {
-      this.toggleRadio();
-      return;
-    }
-    if (this.hoverNote) {
-      this.readNote(this.hoverNote.id);
+      const action = resolveWorldAction(
+        this.actionFlags({ aimsDoor: true, aimsBlanket: true }),
+      );
+      if (action === 'exit-door') this.leaveThroughDoor();
+      else if (action === 'tuck') this.tuckPups();
       return;
     }
     const near = this.nearestLore();
-    if (!near) return;
-    if (near.kind === 'note') this.readNote(near.note.id);
-    else if (near.kind === 'drawing') this.readDrawing();
-    else this.toggleRadio();
+    const action = resolveWorldAction(
+      this.actionFlags({
+        hoverDrawing: !!this.hoverDrawing || near?.kind === 'drawing',
+        hoverRadio: !!this.hoverRadio || near?.kind === 'radio',
+        hoverNote: !!this.hoverNote || near?.kind === 'note',
+      }),
+    );
+    if (action === 'drawing') this.readDrawing();
+    else if (action === 'radio') this.toggleRadio();
+    else if (action === 'note') {
+      const id = this.hoverNote?.id ?? (near?.kind === 'note' ? near.note.id : null);
+      if (id) this.readNote(id);
+    }
   }
 
   // ─────────────────────────── grabbing ───────────────────────────
@@ -2804,6 +2891,8 @@ export class Game {
   private frame(_timeMs: number): void {
     const rawDt = this.clock.getDelta();
     const dt = Math.min(0.05, Math.max(0.0005, rawDt));
+    // Real-time delta for media playback (tape) stays independent of the clamped physics step.
+    const realDt = Math.min(0.5, Math.max(0.0005, rawDt));
     this.visualTime += dt;
 
     if (this.phase === 'loading') {
@@ -2825,7 +2914,7 @@ export class Game {
       this.basement.update(dt, this.visualTime);
     } else if (this.xrActive) {
       this.updateXR(dt);
-      this.updateWorld(dt);
+      this.updateWorld(dt, false, realDt);
     } else {
       const modal = this.hud.isModalOpen;
       if (!this.hud.isPaused && !this.hud.isEndingOpen) {
@@ -2845,7 +2934,7 @@ export class Game {
         this.hud.setPointerVisible(false);
         this.hud.setHoverLabel(null);
       }
-      this.updateWorld(dt, modal || this.hud.isPaused);
+      this.updateWorld(dt, modal || this.hud.isPaused, realDt);
     }
     if (!this.hud.isPaused) this.updateTuckAndBlanket(dt);
 
@@ -2865,13 +2954,13 @@ export class Game {
     this.samplePerf(rawDt);
   }
 
-  private updateWorld(dt: number, frozen = false): void {
+  private updateWorld(dt: number, frozen = false, realDt = dt): void {
     if (!frozen) {
       if (this.phase === 'playing') {
         const activePlay = !this.hud.isPaused && !this.hud.isModalOpen;
         if (activePlay) {
           this.progress.update(dt);
-          if (this.progress.advanceRadio(dt)) this.stopRadio();
+          if (this.progress.advanceRadio(realDt)) this.stopRadio();
           if (!this.progress.asleep) this.elapsedRun += dt;
         }
         this.pups.setCarryMovement(activePlay && this.playerMoving && !this.progress.asleep);
@@ -2946,6 +3035,7 @@ export class Game {
         elapsedSeconds: this.elapsedRun,
         radioHeard: snap.radioHeard,
         drawingCollected: snap.drawingCollected,
+        tucked: this.tuckRitual.covered,
       };
     }
     this.endingShown = true;
@@ -2993,7 +3083,9 @@ export class Game {
       this.endingCountdown !== null &&
       this.endingCountdown <= 0
     ) {
-      this.showEnding();
+      // In a headset keep playing in the epilogue; the DOM ending is deferred until XR ends.
+      this.epilogue = true;
+      this.hud.setEpilogueHint(false);
     }
   }
 
@@ -3062,8 +3154,154 @@ export class Game {
       handSpeed: 0,
       gestureAnchor: null,
     };
+    this.setupXRHint();
     this.renderer.xr.addEventListener('sessionstart', () => this.onXRStart());
     this.renderer.xr.addEventListener('sessionend', () => this.onXREnd());
+  }
+
+  private setupXRHint(): void {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 96;
+    const texture = new CanvasTexture(canvas);
+    texture.colorSpace = SRGBColorSpace;
+    const material = new SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const sprite = new Sprite(material);
+    sprite.name = 'Xr_World_Menu_Hint';
+    sprite.scale.set(0.95, 0.1425, 1);
+    sprite.position.set(0, 1.25, -1.0);
+    sprite.renderOrder = 999;
+    sprite.visible = false;
+    this.playerRig.add(sprite);
+    this.xrHintSprite = sprite;
+    this.xrHintCanvas = canvas;
+    this.xrHintTexture = texture;
+  }
+
+  private setXRHint(text: string): void {
+    if (!this.xrHintSprite || !this.xrHintCanvas || !this.xrHintTexture) return;
+    if (text !== this.xrHintText) {
+      this.xrHintText = text;
+      const ctx = this.xrHintCanvas.getContext('2d');
+      if (ctx) {
+        const w = this.xrHintCanvas.width;
+        const h = this.xrHintCanvas.height;
+        ctx.clearRect(0, 0, w, h);
+        ctx.fillStyle = 'rgba(9, 10, 8, 0.86)';
+        ctx.fillRect(4, 10, w - 8, h - 20);
+        ctx.strokeStyle = 'rgba(215, 160, 90, 0.9)';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(4, 10, w - 8, h - 20);
+        ctx.fillStyle = '#f4e6ca';
+        ctx.font = '600 27px Arial, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        let size = 27;
+        while (ctx.measureText(text).width > w - 44 && size > 17) {
+          size -= 1;
+          ctx.font = `600 ${size}px Arial, sans-serif`;
+        }
+        if (text) ctx.fillText(text, w / 2, h / 2 + 1, w - 40);
+      }
+      this.xrHintTexture.needsUpdate = true;
+    }
+    this.xrHintSprite.visible = this.xrActive && text.length > 0;
+  }
+
+  private probeXRAction(info: XRPointInfo): { action: WorldActionKind | null; note: NoteMarker | null } {
+    const asleep = this.progress.asleep;
+    let drawing = false;
+    let radio = false;
+    let note: NoteMarker | null = null;
+    let pupsTarget = false;
+    if (info.isHands) {
+      if (!asleep) {
+        for (const n of this.basement.notes) {
+          if (!n.collected && n.mesh.position.distanceTo(info.point) < 0.22) {
+            note = n;
+            break;
+          }
+        }
+        const df = this.basement.drawingFocus;
+        drawing = Math.hypot(info.point.x - df.x, info.point.y - df.y, info.point.z - df.z) <= 0.25;
+        const rf = this.basement.radioFocus;
+        radio = Math.hypot(info.point.x - rf.x, info.point.y - rf.y, info.point.z - rf.z) <= 0.27;
+        pupsTarget = !!this.pups.pickNear(info.point, 0.1, true);
+      }
+    } else {
+      const ray = this.raycaster.ray;
+      ray.origin.copy(info.origin);
+      ray.direction.copy(info.forward);
+      if (!asleep) {
+        const dHit = this.basement.pickDrawing(this.raycaster);
+        drawing = !!dHit && info.origin.distanceTo(dHit.mesh.position) <= 3.5;
+        const rHit = this.basement.pickRadio(this.raycaster);
+        radio = !!rHit && info.origin.distanceTo(this.basement.radioFocus) <= 3.5;
+        const nHit = this.basement.pickNote(this.raycaster);
+        note = nHit && info.origin.distanceTo(nHit.mesh.position) <= 3.5 ? nHit : null;
+        const pick = this.pups.pick(ray, true);
+        pupsTarget = !!pick && pick.distance < 2.6;
+      }
+    }
+    const aimsDoor = asleep && rayHitsDoorPlane(info.origin, info.forward);
+    let aimsBlanket = false;
+    if (asleep && this.pups.isInCradle) {
+      if (info.isHands) {
+        const cx = CRADLE_POSITION.x;
+        const cy = CRADLE_POSITION.y + 0.06;
+        const cz = CRADLE_POSITION.z + 0.05;
+        aimsBlanket = Math.hypot(info.point.x - cx, info.point.y - cy, info.point.z - cz) <= 0.38;
+      } else {
+        aimsBlanket = this.rayAimsAtBlanket(info.origin, info.forward);
+      }
+    }
+    const action = resolveWorldAction(
+      this.actionFlags({
+        aimsDoor,
+        aimsBlanket,
+        hoverDrawing: drawing,
+        hoverRadio: radio,
+        hoverNote: !!note,
+        pupsTarget,
+      }),
+    );
+    return { action, note };
+  }
+
+  private updateXRHint(): void {
+    if (!this.xrActive) {
+      this.setXRHint('');
+      return;
+    }
+    if (this.exitShown) {
+      this.setXRHint('Ты вышел из подвала. Можно снять шлем.');
+      return;
+    }
+    if (!this.xr) return;
+    const order = this.xr.selecting !== null ? [this.xr.selecting, this.xr.selecting === 0 ? 1 : 0] : [0, 1];
+    let hint = '';
+    for (const idx of order) {
+      const info = this.getXRPoint(idx, idx === 0 ? this._xrInfoA : this._xrInfoB);
+      const probe = this.probeXRAction(info);
+      if (probe.action) {
+        hint = actionHint(probe.action, {
+          covered: this.tuckRitual.covered,
+          radioPlaying: this.progress.radioPlaying,
+        });
+        break;
+      }
+    }
+    if (!hint && this.progress.asleep) {
+      hint = this.tuckRitual.covered
+        ? 'Пупс укрыт. Дверь открыта — подойди и выйди.'
+        : 'Пупс уснул: укрыть одеялом или выйти в дверь.';
+    }
+    this.setXRHint(hint);
   }
 
   async enterVR(): Promise<void> {
@@ -3141,7 +3379,7 @@ export class Game {
       this.camera.updateProjectionMatrix();
       this.resizeDesktop();
       this.hud.enterGame(this.canVR, this.progress.completed.size === 0 && !this.progress.asleep);
-      if (this.progress.asleep && !this.endingShown) this.showEnding();
+      if (this.progress.asleep && !this.endingShown && !this.exitShown) this.showEnding();
     } else if (this.phase === 'title') {
       this.setupTitleCamera();
       this.resizeDesktop();
@@ -3360,6 +3598,7 @@ export class Game {
     } else if (!this.progress.asleep) {
       this.xrGestureTick(dt, null, 0);
     }
+    this.updateXRHint();
   }
 
   private xrGestureTick(dt: number, anchor: PupsAnchor | null, speed: number): void {
@@ -3389,31 +3628,35 @@ export class Game {
 
   private onXRSelectStart(index: number): void {
     const xr = this.xr;
-    if (!xr || this.phase !== 'playing' || this.progress.asleep) return;
+    if (!xr || this.phase !== 'playing' || this.exitShown) return;
     // Only one hand can own a grab at a time; ignore the second trigger until release.
     if (xr.selecting !== null) return;
     void this.unlockAudio();
-    xr.selecting = index;
-    xr.connected[index] = true;
     const info = this.getXRPoint(index, this._xrInfoA);
-    // note under the finger / ray
-    if (info.isHands) {
-      for (const note of this.basement.notes) {
-        if (!note.collected && note.mesh.position.distanceTo(info.point) < 0.22) {
-          this.readNote(note.id);
-          return;
-        }
-      }
-    } else {
-      const ray = this.raycaster.ray;
-      ray.origin.copy(info.origin);
-      ray.direction.copy(info.forward);
-      const note = this.basement.pickNote(this.raycaster);
-      if (note && note.mesh.position.distanceTo(info.origin) < 3.5) {
-        this.readNote(note.id);
-        return;
-      }
+    xr.connected[index] = true;
+    const probe = this.probeXRAction(info);
+    if (probe.action === 'exit-door') {
+      this.leaveThroughDoor();
+      return;
     }
+    if (probe.action === 'tuck') {
+      this.tuckPups();
+      return;
+    }
+    if (probe.action === 'drawing') {
+      this.readDrawing();
+      return;
+    }
+    if (probe.action === 'radio') {
+      this.toggleRadio();
+      return;
+    }
+    if (probe.action === 'note' && probe.note) {
+      this.readNote(probe.note.id);
+      return;
+    }
+    if (this.progress.asleep) return;
+    xr.selecting = index;
     let anchor: PupsAnchor | null = null;
     let pickPoint = info.point.clone();
     if (info.isHands) {
@@ -3429,8 +3672,14 @@ export class Game {
         pickPoint = hit.point;
       }
     }
-    if (!anchor) return;
-    if (!this.pups.beginGrab(anchor.id, pickPoint)) return;
+    if (!anchor) {
+      xr.selecting = null;
+      return;
+    }
+    if (!this.pups.beginGrab(anchor.id, pickPoint)) {
+      xr.selecting = null;
+      return;
+    }
     const planeDistance = MathUtils.clamp(info.origin.distanceTo(pickPoint), 0.4, 2.3);
     this.grab = {
       anchorId: anchor.id,
@@ -3500,12 +3749,14 @@ export class Game {
         epilogue: this.epilogue,
         exitShown: this.exitShown,
         nearExitDoor: this.isAtExitDoor(),
+        xrHint: this.xrHintText,
         tuck: {
           covered: this.tuckRitual.covered,
           progress: this.tuckRitual.progress,
           count: this.tuckRitual.count,
           pulse: this.tuckRitual.pulse,
           aim: this.tuckAim,
+          highlight: this.blanket.highlightOn,
         },
         life: {
           last: this.lastLifeReaction,
@@ -3645,9 +3896,12 @@ class CradleBlanket {
   readonly mesh: Mesh;
   private readonly geometry: BufferGeometry;
   private readonly positions: Float32Array;
+  private readonly highlight: Mesh;
+  private readonly highlightMat: MeshBasicMaterial;
   private lastProgress = -1;
   private lastPulse = -1;
   private lastTime = -1;
+  private lastHighlight = false;
 
   constructor() {
     const { cols, rows } = BLANKET_GRID;
@@ -3696,19 +3950,40 @@ class CradleBlanket {
     this.mesh.receiveShadow = false;
     this.mesh.frustumCulled = false;
     this.mesh.position.set(CRADLE.x, CRADLE.bedY, CRADLE.z);
+    this.highlightMat = new MeshBasicMaterial({
+      color: 0xffc27a,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    });
+    this.highlight = new Mesh(new BoxGeometry(0.44, 0.007, 0.014), this.highlightMat);
+    this.highlight.name = 'Cradle_Blanket_Edge_Highlight';
+    this.highlight.visible = false;
+    this.highlight.position.set(0, 0.07, 0.15);
+    this.mesh.add(this.highlight);
     this.update(0, 0, 0);
   }
 
-  update(progress: number, time: number, pulse: number): void {
+  get highlightOn(): boolean {
+    return this.highlight.visible;
+  }
+
+  update(progress: number, time: number, pulse: number, highlight = false): void {
     const { cols, rows, halfWidth, zFoot, zHead, foldedLength } = BLANKET_GRID;
     const p = Math.max(0, Math.min(1, progress));
     // When the blanket is resting, only refresh the faint ripple at a low rate.
-    if (Math.abs(p - this.lastProgress) < 1e-4 && Math.abs(pulse - this.lastPulse) < 1e-3 && Math.abs(time - this.lastTime) < 0.12) {
+    if (
+      Math.abs(p - this.lastProgress) < 1e-4 &&
+      Math.abs(pulse - this.lastPulse) < 1e-3 &&
+      Math.abs(time - this.lastTime) < 0.12 &&
+      highlight === this.lastHighlight
+    ) {
       return;
     }
     this.lastProgress = p;
     this.lastPulse = pulse;
     this.lastTime = time;
+    this.lastHighlight = highlight;
     const eased = p * p * (3 - 2 * p);
     const totalLength = zFoot - zHead;
     const length = foldedLength + (totalLength - foldedLength) * eased;
@@ -3740,6 +4015,9 @@ class CradleBlanket {
     const attr = this.geometry.getAttribute('position') as BufferAttribute;
     attr.needsUpdate = true;
     this.geometry.computeVertexNormals();
+    this.highlight.visible = highlight && p < 0.05;
+    this.highlight.position.set(0, 0.075 + Math.sin(time * 2.6) * 0.008, headZ + 0.006);
+    this.highlightMat.opacity = 0.4 + 0.25 * (0.5 + 0.5 * Math.sin(time * 3.1));
   }
 }
 

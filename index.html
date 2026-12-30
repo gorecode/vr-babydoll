@@ -143,6 +143,9 @@
               >
                 Рука: гладить
               </button>
+              <button id="btn-radio-text" class="icon-btn hidden" type="button" aria-label="Текст плёнки" title="Текст плёнки (T)">
+                <span aria-hidden="true">≡</span>
+              </button>
               <button id="btn-photo" class="icon-btn" type="button" aria-label="Фоторежим" aria-pressed="false" title="Фоторежим (P)">
                 <span id="photo-icon" aria-hidden="true">◉</span>
               </button>
@@ -178,7 +181,7 @@
           <div id="radio-panel" class="radio-panel hidden" role="region" aria-label="Запись на плёнке" aria-live="polite">
             <div class="radio-panel-head">
               <span class="radio-panel-kicker" id="radio-kicker">Старая плёнка</span>
-              <button id="btn-radio-stop" class="radio-stop" type="button" aria-label="Остановить запись">Стоп <kbd>E</kbd></button>
+              <button id="btn-radio-stop" class="radio-stop" type="button" aria-label="Остановить запись"><span id="radio-stop-label">Стоп</span> <kbd id="radio-stop-kbd">E</kbd></button>
             </div>
             <p id="radio-transcript" class="radio-transcript"></p>
             <div class="radio-progress" id="radio-progress" role="progressbar" aria-label="Запись плёнки" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -255,9 +258,11 @@
                 <li><kbd>ЛКМ</kbd> на Пупсе — взять на руки; веди мышью, чтобы поднять и качать</li>
                 <li><kbd>ЛКМ</kbd> на ручке, ножке или голове — потянуть, согнуть, наклонить</li>
                 <li>Движение рукой по животу, щекам или пяточкам <em>без нажатия</em> — щекотка</li>
-                <li><kbd>Q</kbd> или <kbd>Tab</kbd> — сменить активную руку (правая / левая)</li>
+                <li><kbd>Q</kbd> — сменить активную руку (правая / левая)</li>
                 <li><kbd>E</kbd> — прочитать записку, рассмотреть рисунок или включить магнитофон рядом (или навести на них курсор)</li>
-                <li>После сна подойди к колыбели и нажми <kbd>E</kbd> или кликни по Пупсу — укрыть его одеялом (можно и в «Осмотреться»)</li>
+                <li><kbd>T</kbd> — открыть или закрыть текст уже услышанной плёнки</li>
+                <li>После сна подойди к колыбели и нажми <kbd>E</kbd> или кликни по краю одеяла — укрыть Пупса (можно и в «Осмотреться»; шаг необязательный)</li>
+                <li>Записки, плёнка и рисунок доступны до сна Пупса — после пробуждения их уже не прочитать</li>
                 <li><kbd>R</kbd> — вернуть ручки, ножки и голову в исходную позу</li>
                 <li><kbd>H</kbd> или <kbd>F1</kbd> — эта памятка, <kbd>Esc</kbd> — пауза и меню</li>
                 <li><kbd>G</kbd> — качество графики (высокое / низкое), <kbd>M</kbd> — звук</li>
@@ -288,6 +293,7 @@
                 <li>Двигайте рукой: торс поднимает и качает Пупса, конечности сгибаются по IK, голова наклоняется.</li>
                 <li>Поглаживание пальцами по животу, щёчкам и голове щекочет и убаюкивает.</li>
                 <li>Отпустите <kbd>Trigger</kbd> над колыбелью, чтобы уложить Пупса.</li>
+                <li>Лучом или щипком можно включить плёнку, открыть рисунок, укрыть Пупса одеялом после сна и выйти через дверь в эпилоге; действие подсказывает подсказка в мире.</li>
                 <li>Стик контроллера — плавное перемещение по комнате.</li>
               </ul>
               <h3>Маленькая история</h3>
