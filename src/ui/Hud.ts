@@ -1,4 +1,15 @@
-import { EndingVariant, NoteDef, NOTES, OBJECTIVES, ProgressSnapshot } from '../game/logic';
+import {
+  DRAWING,
+  DrawingDef,
+  EndingVariant,
+  NoteDef,
+  NOTES,
+  OBJECTIVES,
+  paintChildDrawing,
+  ProgressSnapshot,
+  RADIO,
+  resolveExitEpilogue,
+} from '../game/logic';
 
 export type ToastTone = 'good' | 'bad' | 'info';
 export type QualityMode = 'high' | 'low';
@@ -18,6 +29,8 @@ export interface HudCallbacks {
   onEndingStay(): void;
   onHandModeToggle(): void;
   onPhotoToggle(): void;
+  onDrawingClose(): void;
+  onRadioStop(): void;
 }
 
 export interface EndingSummary {
@@ -26,6 +39,8 @@ export interface EndingSummary {
   notesRead: number;
   notesTotal: number;
   elapsedSeconds: number;
+  radioHeard?: boolean;
+  drawingCollected?: boolean;
 }
 
 function escapeHtml(text: string): string {
@@ -100,6 +115,19 @@ export class Hud {
   private readonly noteKicker = byId<HTMLDivElement>('note-kicker');
   private readonly noteTitle = byId<HTMLHeadingElement>('note-title');
   private readonly noteText = byId<HTMLParagraphElement>('note-text');
+  private readonly drawingModal = byId<HTMLDivElement>('drawing-modal');
+  private readonly drawingKicker = byId<HTMLDivElement>('drawing-kicker');
+  private readonly drawingTitle = byId<HTMLHeadingElement>('drawing-title');
+  private readonly drawingText = byId<HTMLParagraphElement>('drawing-text');
+  private readonly drawingCanvas = byId<HTMLCanvasElement>('drawing-canvas');
+  private readonly btnDrawingClose = byId<HTMLButtonElement>('btn-drawing-close');
+  private readonly radioPanel = byId<HTMLDivElement>('radio-panel');
+  private readonly radioKicker = byId<HTMLSpanElement>('radio-kicker');
+  private readonly radioTranscript = byId<HTMLParagraphElement>('radio-transcript');
+  private readonly radioProgress = byId<HTMLDivElement>('radio-progress');
+  private readonly radioProgressFill = byId<HTMLSpanElement>('radio-progress-fill');
+  private readonly btnRadioStop = byId<HTMLButtonElement>('btn-radio-stop');
+  private readonly epilogueHint = byId<HTMLDivElement>('epilogue-hint');
   private readonly helpModal = byId<HTMLDivElement>('help-modal');
   private readonly pauseMenu = byId<HTMLDivElement>('pause-menu');
   private readonly endingScreen = byId<HTMLDivElement>('ending-screen');
@@ -110,8 +138,10 @@ export class Hud {
   private readonly endingNotes = byId<HTMLSpanElement>('ending-notes');
   private readonly endingTime = byId<HTMLSpanElement>('ending-time');
   private readonly exitScreen = byId<HTMLDivElement>('exit-screen');
+  private readonly exitKicker = byId<HTMLDivElement>('exit-kicker');
   private readonly exitTitle = byId<HTMLHeadingElement>('exit-title');
   private readonly exitText = byId<HTMLParagraphElement>('exit-text');
+  private readonly exitAfterword = byId<HTMLParagraphElement>('exit-afterword');
   private readonly exitTrust = byId<HTMLSpanElement>('exit-trust');
   private readonly exitNotes = byId<HTMLSpanElement>('exit-notes');
   private readonly exitTime = byId<HTMLSpanElement>('exit-time');
@@ -145,6 +175,8 @@ export class Hud {
   private lastSleepShown = false;
   private lastDotsKey = '';
   private noteOpen = false;
+  private drawingOpen = false;
+  private radioOpen = false;
   private helpOpen = false;
   private pauseOpen = false;
   private endingOpen = false;
@@ -180,6 +212,8 @@ export class Hud {
     byId('btn-ending-stay').addEventListener('click', () => this.cb.onEndingStay());
     byId('btn-exit-again').addEventListener('click', () => this.cb.onRestart());
     this.btnNoteClose.addEventListener('click', () => this.cb.onNoteClose());
+    this.btnDrawingClose.addEventListener('click', () => this.cb.onDrawingClose());
+    this.btnRadioStop.addEventListener('click', () => this.cb.onRadioStop());
     this.btnOnboardingDismiss.addEventListener('click', () => this.dismissOnboarding());
     document.addEventListener('keydown', (e) => this.onFocusTrapKeydown(e));
     this.btnSound.addEventListener('click', () => this.cb.onSoundToggle());
@@ -192,6 +226,9 @@ export class Hud {
     this.noteModal.addEventListener('click', (e) => {
       if (e.target === this.noteModal) this.cb.onNoteClose();
     });
+    this.drawingModal.addEventListener('click', (e) => {
+      if (e.target === this.drawingModal) this.cb.onDrawingClose();
+    });
     this.helpModal.addEventListener('click', (e) => {
       if (e.target === this.helpModal) this.cb.onHelpClose();
     });
@@ -201,6 +238,7 @@ export class Hud {
     if (!this.exitScreen.classList.contains('hidden')) return this.exitScreen;
     if (!this.endingScreen.classList.contains('hidden')) return this.endingScreen;
     if (!this.helpModal.classList.contains('hidden')) return this.helpModal;
+    if (!this.drawingModal.classList.contains('hidden')) return this.drawingModal;
     if (!this.noteModal.classList.contains('hidden')) return this.noteModal;
     if (!this.pauseMenu.classList.contains('hidden')) return this.pauseMenu;
     return null;
@@ -256,6 +294,7 @@ export class Hud {
     const top = this.topModal();
     const dialogs: Array<[HTMLElement, boolean]> = [
       [this.noteModal, this.noteOpen],
+      [this.drawingModal, this.drawingOpen],
       [this.helpModal, this.helpOpen],
       [this.pauseMenu, this.pauseOpen],
       [this.endingScreen, this.endingOpen],
@@ -420,6 +459,61 @@ export class Hud {
     return this.noteOpen;
   }
 
+  openDrawing(drawing: DrawingDef = DRAWING): void {
+    this.drawingOpen = true;
+    this.drawingKicker.textContent = `${drawing.kicker} · ${drawing.hint}`;
+    this.drawingTitle.textContent = drawing.title;
+    this.drawingText.textContent = drawing.text;
+    const ctx = this.drawingCanvas.getContext('2d');
+    if (ctx) paintChildDrawing(ctx, this.drawingCanvas.width, this.drawingCanvas.height);
+    this.openDialog(this.drawingModal, this.btnDrawingClose, this.btnMenu);
+    this.setPointerVisible(false);
+  }
+
+  closeDrawing(): void {
+    this.drawingOpen = false;
+    this.closeDialog(this.drawingModal);
+  }
+
+  hideDrawing(): void {
+    this.drawingOpen = false;
+    this.drawingModal.classList.add('hidden');
+    this.drawingModal.setAttribute('aria-hidden', 'true');
+    this.syncBackgroundAria();
+  }
+
+  get isDrawingOpen(): boolean {
+    return this.drawingOpen;
+  }
+
+  showRadioTranscript(): void {
+    this.radioOpen = true;
+    this.radioKicker.textContent = RADIO.title;
+    this.radioTranscript.textContent = RADIO.transcript;
+    this.radioPanel.classList.remove('hidden');
+    this.updateRadioProgress(0);
+  }
+
+  updateRadioProgress(ratio: number): void {
+    const pct = Math.round(Math.max(0, Math.min(1, ratio)) * 100);
+    this.radioProgressFill.style.width = `${pct}%`;
+    this.radioProgress.setAttribute('aria-valuenow', String(pct));
+    this.radioProgress.setAttribute('aria-valuetext', `${pct}%`);
+  }
+
+  hideRadioTranscript(): void {
+    this.radioOpen = false;
+    this.radioPanel.classList.add('hidden');
+  }
+
+  setEpilogueHint(visible: boolean): void {
+    this.epilogueHint.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    this.epilogueHint.innerHTML = this.touchMode
+      ? 'Дверь открыта: подойди к двери и коснись её, чтобы выйти.'
+      : 'Дверь открыта: подойди к двери и нажми <kbd>E</kbd> или кликни по ней, чтобы выйти.';
+  }
+
   showEnding(summary: EndingSummary): void {
     this.endingOpen = true;
     this.endingKicker.textContent = summary.variant === 'warm' ? 'Тёплый финал' : 'Горький финал';
@@ -449,11 +543,18 @@ export class Hud {
   /** Final screen after the player walks out through the open door in the epilogue. */
   showExit(summary: EndingSummary): void {
     this.exitOpen = true;
+    const epilogue = resolveExitEpilogue({
+      endingVariant: summary.variant,
+      trust: summary.trust,
+      notesRead: summary.notesRead,
+      notesTotal: summary.notesTotal,
+      radioHeard: Boolean(summary.radioHeard),
+      drawingCollected: Boolean(summary.drawingCollected),
+    });
+    this.exitKicker.textContent = epilogue.kicker;
     this.exitTitle.textContent = 'Ты вышел из подвала';
-    this.exitText.textContent =
-      summary.variant === 'warm'
-        ? 'Тёплый свет остался позади. Пупс тихо спит в колыбели, и дверь за спиной закрывается сама. Ты унёс с собой только память о его маленькой ладони.'
-        : 'Ты вышел из подвала, но тихий плач всё ещё звучит за спиной. Дверь закрылась, а Пупс остался ждать кого-то более бережного.';
+    this.exitText.textContent = epilogue.text;
+    this.exitAfterword.textContent = epilogue.afterword;
     this.exitTrust.textContent = String(summary.trust);
     this.exitNotes.textContent = `${summary.notesRead} / ${summary.notesTotal}`;
     this.exitTime.textContent = formatTime(summary.elapsedSeconds);
@@ -473,7 +574,7 @@ export class Hud {
   }
 
   get isModalOpen(): boolean {
-    return this.noteOpen || this.helpOpen || this.pauseOpen || this.endingOpen || this.exitOpen;
+    return this.noteOpen || this.drawingOpen || this.helpOpen || this.pauseOpen || this.endingOpen || this.exitOpen;
   }
 
   // ───────────── HUD updates ─────────────
@@ -671,6 +772,8 @@ export class Hud {
   /** Debug helper used by tests. */
   getStateForTests(): {
     noteOpen: boolean;
+    drawingOpen: boolean;
+    radioOpen: boolean;
     helpOpen: boolean;
     pauseOpen: boolean;
     endingOpen: boolean;
@@ -680,6 +783,8 @@ export class Hud {
   } {
     return {
       noteOpen: this.noteOpen,
+      drawingOpen: this.drawingOpen,
+      radioOpen: this.radioOpen,
       helpOpen: this.helpOpen,
       pauseOpen: this.pauseOpen,
       endingOpen: this.endingOpen,

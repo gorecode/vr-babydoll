@@ -247,9 +247,11 @@ describe('AudioEngine without AudioContext', () => {
       engine.setMuted(true);
       engine.startMusicBox();
       engine.startHeartbeat(72);
+      engine.startTape();
       engine.stopAmbient();
       engine.stopMusicBox();
       engine.stopHeartbeat();
+      engine.stopTape();
       for (const name of ALL_SFX) {
         engine.playSfx(name);
         engine.playSfx(name, { volume: 0.5, pitch: 1.2, pan: -0.4 });
@@ -520,6 +522,38 @@ describe('AudioEngine with a fake AudioContext', () => {
     }
   });
 
+  it('starts and stops the tape recording safely and cleans up nodes', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('AudioContext', FakeAudioContext);
+      const engine = new AudioEngine();
+      await engine.unlock();
+      const ctx = FakeAudioContext.instances[0];
+
+      const before = ctx.created.length;
+      engine.startTape();
+      const afterStart = ctx.created.length;
+      expect(afterStart).toBeGreaterThan(before);
+      // Repeated start is idempotent.
+      engine.startTape();
+      expect(ctx.created.length).toBe(afterStart);
+
+      ctx.currentTime = 1.7;
+      vi.advanceTimersByTime(600);
+      expect(ctx.created.length).toBeGreaterThan(afterStart);
+
+      engine.stopTape();
+      engine.stopTape();
+      vi.advanceTimersByTime(800);
+      engine.dispose();
+      expect(ctx.closed).toBe(true);
+      expect(ctx.created.every((node) => node.disconnectCount >= 1)).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('restarts ambient, music box and heartbeat after stopping', async () => {
     vi.stubGlobal('AudioContext', FakeAudioContext);
     const engine = new AudioEngine();
@@ -546,6 +580,13 @@ describe('AudioEngine with a fake AudioContext', () => {
     engine.startHeartbeat(90);
     expect(ctx.created.length).toBeGreaterThan(afterHeartStop);
     engine.stopHeartbeat();
+
+    engine.startTape();
+    engine.stopTape();
+    const afterTapeStop = ctx.created.length;
+    engine.startTape();
+    expect(ctx.created.length).toBeGreaterThan(afterTapeStop);
+    engine.stopTape();
 
     engine.dispose();
   });

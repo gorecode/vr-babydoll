@@ -76,6 +76,52 @@ export const NOTES: readonly NoteDef[] = [
   },
 ] as const;
 
+export type LoreId = 'radio' | 'drawing';
+
+export interface RadioDef {
+  id: 'radio';
+  title: string;
+  transcript: string;
+  durationSeconds: number;
+  hint: string;
+  toast: string;
+}
+
+export const RADIO: RadioDef = {
+  id: 'radio',
+  title: 'Плёнка №1 · «Для того, кто найдёт»',
+  transcript:
+    '…Щелчок. Плёнка шипит, потом слышится тихий женский голос.\n' +
+    '— Нянечка? Это снова я. Свет опять мигнул, и подвал стал совсем тёмным.\n' +
+    'Не уноси Пупса наверх, слышишь? Там его никто не будет держать так, как ты.\n' +
+    'Пупс не засыпает, пока дверь закрыта. Покачай его, спой ему — и дверь сама откроется.\n' +
+    'А когда выйдешь — оглянись. Я оставила на столе рисунок и три записки, чтобы ты знал, как его зовут.\n' +
+    '…Голос обрывается. Плёнка щёлкает и замолкает.',
+  durationSeconds: 12,
+  hint: 'Старый магнитофон на табурете',
+  toast: 'На плёнке сохранилась старая запись — слушай или читай текст на экране',
+};
+
+export interface DrawingDef {
+  id: 'drawing';
+  title: 'Рисунок · «Наш подвал»',
+  kicker: 'Находка · детский рисунок',
+  hint: 'Стол, передний край',
+  text:
+    'Цветные карандаши на старой бумаге. В углу — солнце, рядом дом с трубой и открытой дверью, из которой льётся тёплый свет. В центре маленькая фигурка в боди на руках у нянечки, а внизу печатными буквами подписано: «ПУПС, НЯНЕЧКА И СВЕТ». Рядом нарисованы колыбель и три чёрточки — будто три записки.',
+  toast: 'Детский рисунок добавлен в находки',
+};
+
+export const DRAWING: DrawingDef = {
+  id: 'drawing',
+  title: 'Рисунок · «Наш подвал»',
+  kicker: 'Находка · детский рисунок',
+  hint: 'Стол, передний край',
+  text:
+    'Цветные карандаши на старой бумаге. В углу — солнце, рядом дом с трубой и открытой дверью, из которой льётся тёплый свет. В центре маленькая фигурка в боди на руках у нянечки, а внизу печатными буквами подписано: «ПУПС, НЯНЕЧКА И СВЕТ». Рядом нарисованы колыбель и три чёрточки — будто три записки.',
+  toast: 'Детский рисунок добавлен в находки',
+};
+
 export type GameEvent =
   | { type: 'objective'; id: ObjectiveId; index: number; def: ObjectiveDef }
   | { type: 'toast'; text: string; tone: 'good' | 'bad' | 'info' }
@@ -85,6 +131,7 @@ export type GameEvent =
   | { type: 'sleep' }
   | { type: 'ending'; variant: EndingVariant }
   | { type: 'note'; note: NoteDef; count: number }
+  | { type: 'lore'; id: LoreId; first: boolean }
   | { type: 'carry-start' }
   | { type: 'carry-end'; placedInCradle: boolean; dropHeight: number };
 
@@ -102,6 +149,89 @@ export interface ProgressSnapshot {
   notesRead: string[];
   notesTotal: number;
   rockHalfCycles: number;
+  radioHeard: boolean;
+  radioPlaying: boolean;
+  radioElapsed: number;
+  drawingCollected: boolean;
+}
+
+export const EXIT_LORE_THRESHOLD = 2;
+
+export type ExitEpilogueVariant = 'warm-lore' | 'warm-quiet' | 'bitter-lore' | 'bitter-quiet';
+
+export interface ExitEpilogue {
+  variant: ExitEpilogueVariant;
+  kicker: string;
+  text: string;
+  afterword: string;
+}
+
+export interface ExitEpilogueInput {
+  endingVariant: EndingVariant;
+  trust: number;
+  notesRead: number;
+  notesTotal: number;
+  radioHeard: boolean;
+  drawingCollected: boolean;
+}
+
+export function loreScore(input: {
+  notesRead: number;
+  notesTotal: number;
+  radioHeard: boolean;
+  drawingCollected: boolean;
+}): number {
+  const notes = Math.max(0, Math.min(Math.round(input.notesRead), Math.max(0, Math.round(input.notesTotal))));
+  return notes + (input.radioHeard ? 1 : 0) + (input.drawingCollected ? 1 : 0);
+}
+
+/** Pick the exit-screen epilogue from ending variant, trust and collected lore. */
+export function resolveExitEpilogue(input: ExitEpilogueInput): ExitEpilogue {
+  const notes = Math.max(0, Math.min(Math.round(input.notesRead), Math.max(0, Math.round(input.notesTotal))));
+  const score = loreScore(input);
+  const richLore = score >= EXIT_LORE_THRESHOLD;
+  const warm = input.endingVariant === 'warm';
+  const trust = Math.round(input.trust);
+  const found: string[] = [];
+  if (notes > 0) found.push(`записки ${notes}/${Math.max(0, input.notesTotal)}`);
+  if (input.radioHeard) found.push('плёнка');
+  if (input.drawingCollected) found.push('рисунок');
+  const summary = found.length ? found.join(' · ') : 'ничего';
+
+  if (warm && richLore) {
+    return {
+      variant: 'warm-lore',
+      kicker: 'Тёплый финал · история услышана',
+      text:
+        'Ты узнал голос с плёнки, рассмотрел рисунок и прочитал записки. За спиной дверь закрывается тихо-тихо: Пупс спит, и подвал отпускает и тебя, и свою историю. Свет наверху кажется родным.',
+      afterword: `Ты унёс с собой историю подвала (${summary}). Пупс доверял тебе (${trust}) и запомнил тёплые руки.`,
+    };
+  }
+  if (warm) {
+    return {
+      variant: 'warm-quiet',
+      kicker: 'Тёплый финал · тихий шаг',
+      text:
+        'Тёплый свет остался позади. Пупс тихо спит в колыбели, и дверь за спиной закрывается сама. Ты унёс с собой только память о его маленькой ладони.',
+      afterword: `Ты ушёл тихо, не узнав историю подвала до конца. Доверие Пупса — ${trust}.`,
+    };
+  }
+  if (richLore) {
+    return {
+      variant: 'bitter-lore',
+      kicker: 'Горький финал · голоса подвала',
+      text:
+        'Ты услышал плёнку, увидел рисунок и прочитал записки — теперь ты знаешь, кем была нянечка и почему дверь открылась именно сейчас. Но за спиной всё ещё плачет тот, кого ты не удержал на руках.',
+      afterword: `Ты узнал историю подвала (${summary}), но Пупс всё ещё ждёт бережных рук. Доверие — ${trust}.`,
+    };
+  }
+  return {
+    variant: 'bitter-quiet',
+    kicker: 'Горький финал · один шаг',
+    text:
+      'Ты вышел из подвала, но тихий плач всё ещё звучит за спиной. Дверь закрылась, а Пупс остался ждать кого-то более бережного.',
+    afterword: `Ты ушёл, так и не узнав, кем была нянечка. Доверие Пупса — ${trust}.`,
+  };
 }
 
 const START_TRUST = 40;
@@ -129,6 +259,10 @@ export class GameProgress {
   lullabyProgress = 0;
   readonly completed = new Set<ObjectiveId>();
   readonly notesRead = new Set<string>();
+  radioHeard = false;
+  radioPlaying = false;
+  radioElapsed = 0;
+  drawingCollected = false;
   private events: GameEvent[] = [];
   private touchTime = 0;
   private touchRewarded = false;
@@ -152,6 +286,10 @@ export class GameProgress {
     this.lullabyProgress = 0;
     this.completed.clear();
     this.notesRead.clear();
+    this.radioHeard = false;
+    this.radioPlaying = false;
+    this.radioElapsed = 0;
+    this.drawingCollected = false;
     this.events = [];
     this.touchTime = 0;
     this.touchRewarded = false;
@@ -200,6 +338,10 @@ export class GameProgress {
       notesRead: [...this.notesRead],
       notesTotal: NOTES.length,
       rockHalfCycles: this.rockHalfCycles,
+      radioHeard: this.radioHeard,
+      radioPlaying: this.radioPlaying,
+      radioElapsed: this.radioElapsed,
+      drawingCollected: this.drawingCollected,
     };
   }
 
@@ -367,6 +509,41 @@ export class GameProgress {
     return note;
   }
 
+  /** Starts the tape recording; returns false while asleep or already playing. */
+  startRadio(): boolean {
+    if (this.asleep || this.radioPlaying) return false;
+    const first = !this.radioHeard;
+    this.radioHeard = true;
+    this.radioPlaying = true;
+    this.radioElapsed = 0;
+    this.events.push({ type: 'lore', id: 'radio', first });
+    return true;
+  }
+
+  stopRadio(): void {
+    this.radioPlaying = false;
+    this.radioElapsed = 0;
+  }
+
+  /** Advances the tape; returns true on the frame the recording ends. */
+  advanceRadio(dt: number): boolean {
+    if (!this.radioPlaying) return false;
+    this.radioElapsed = Math.min(RADIO.durationSeconds, this.radioElapsed + Math.max(0, Math.min(dt, 0.1)));
+    if (this.radioElapsed >= RADIO.durationSeconds) {
+      this.radioPlaying = false;
+      return true;
+    }
+    return false;
+  }
+
+  /** Marks the child's drawing as collected; true only on the first inspection. */
+  collectDrawing(): boolean {
+    if (this.asleep || this.drawingCollected) return false;
+    this.drawingCollected = true;
+    this.events.push({ type: 'lore', id: 'drawing', first: true });
+    return true;
+  }
+
   /**
    * Gentle stroking of the doll in the cradle. Fills the lullaby meter and
    * triggers the ending when full.
@@ -390,4 +567,173 @@ export class GameProgress {
     }
     return false;
   }
+}
+
+
+/**
+ * Deterministic, safe nostalgic child's drawing shared by the 3D paper texture
+ * and the close-up modal. Draws in a 320×400 logical space scaled to the canvas.
+ */
+export function paintChildDrawing(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+  ctx.save();
+  ctx.scale(width / 320, height / 400);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.fillStyle = '#efe5cd';
+  ctx.fillRect(0, 0, 320, 400);
+
+  let seed = 20261230;
+  const rnd = (): number => {
+    seed = (seed * 1664525 + 1013904223) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  const jitter = (n: number): number => (rnd() - 0.5) * n;
+
+  const line = (x1: number, y1: number, x2: number, y2: number, color: string, w = 3): void => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = w;
+    for (let pass = 0; pass < 2; pass += 1) {
+      ctx.beginPath();
+      ctx.moveTo(x1 + jitter(1.6), y1 + jitter(1.6));
+      ctx.lineTo(x2 + jitter(1.6), y2 + jitter(1.6));
+      ctx.stroke();
+    }
+  };
+  const circle = (cx: number, cy: number, r: number, color: string, w = 3, fill?: string): void => {
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = w;
+    for (let pass = 0; pass < 2; pass += 1) {
+      ctx.beginPath();
+      ctx.arc(cx + jitter(1.2), cy + jitter(1.2), r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  };
+
+  // Light pencil smudges and a paper fold, like an old drawing kept in a box.
+  ctx.fillStyle = 'rgba(120, 92, 48, 0.08)';
+  for (let i = 0; i < 9; i += 1) {
+    ctx.beginPath();
+    ctx.arc(20 + rnd() * 280, 20 + rnd() * 360, 14 + rnd() * 26, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  line(160, 16, 160, 384, 'rgba(110, 86, 50, 0.18)', 1.5);
+
+  // Sun in the corner.
+  circle(58, 62, 22, '#d99a1a', 4, 'rgba(250, 210, 92, 0.35)');
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2 + 0.2;
+    line(58 + Math.cos(a) * 28, 62 + Math.sin(a) * 28, 58 + Math.cos(a) * 41, 62 + Math.sin(a) * 41, '#e0a62a', 3);
+  }
+
+  // Ground and grass.
+  line(16, 334, 304, 334, '#5c8a3c', 4);
+  for (let x = 26; x < 300; x += 22) {
+    line(x, 334, x - 5, 322, '#6d9a48', 2);
+    line(x, 334, x + 6, 324, '#6d9a48', 2);
+  }
+
+  // House with a warm light in the doorway.
+  ctx.fillStyle = 'rgba(215, 160, 90, 0.25)';
+  ctx.fillRect(196, 232, 86, 102);
+  line(196, 334, 196, 236, '#6a5a4a', 4);
+  line(282, 334, 282, 236, '#6a5a4a', 4);
+  line(196, 236, 282, 236, '#6a5a4a', 4);
+  line(188, 238, 239, 188, '#a04a34', 5);
+  line(239, 188, 290, 238, '#a04a34', 5);
+  line(262, 194, 262, 216, '#6a5a4a', 4);
+  // door with light
+  ctx.fillStyle = '#f6d47a';
+  ctx.fillRect(212, 278, 24, 56);
+  line(212, 334, 212, 278, '#5a4632', 3);
+  line(236, 334, 236, 278, '#5a4632', 3);
+  line(212, 278, 236, 278, '#5a4632', 3);
+  circle(231, 306, 2, '#5a4632', 2, '#5a4632');
+  // window
+  ctx.fillStyle = 'rgba(160, 200, 220, 0.75)';
+  ctx.fillRect(252, 260, 22, 26);
+  line(252, 260, 274, 286, '#5a4632', 2);
+  line(274, 260, 252, 286, '#5a4632', 2);
+  line(252, 260, 274, 260, '#5a4632', 3);
+  line(252, 286, 274, 286, '#5a4632', 3);
+  // light rays from the door
+  line(238, 292, 258, 284, '#e8b84a', 2.5);
+  line(238, 308, 260, 314, '#e8b84a', 2.5);
+
+  // Cradle in the foreground.
+  line(206, 354, 206, 328, '#7a5a36', 4);
+  line(286, 354, 286, 328, '#7a5a36', 4);
+  line(202, 328, 290, 328, '#7a5a36', 4);
+  line(202, 348, 290, 348, '#7a5a36', 4);
+  line(206, 356, 198, 368, '#7a5a36', 3);
+  line(286, 356, 294, 368, '#7a5a36', 3);
+
+  // Nanny holding Pups (Pups is the small figure in a onesie).
+  circle(108, 196, 18, '#5a4632', 3, 'rgba(238, 206, 176, 0.7)');
+  ctx.fillStyle = '#7a5a36';
+  ctx.beginPath();
+  ctx.arc(108, 186, 18, Math.PI, 0);
+  ctx.fill();
+  // dress
+  line(88, 320, 104, 214, '#7b5f8a', 4);
+  line(132, 320, 114, 214, '#7b5f8a', 4);
+  line(88, 320, 132, 320, '#7b5f8a', 4);
+  // face smile and eyes
+  circle(102, 194, 1.8, '#3b2b22', 2, '#3b2b22');
+  circle(114, 194, 1.8, '#3b2b22', 2, '#3b2b22');
+  ctx.strokeStyle = '#8b4034';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.arc(108, 200, 6, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.stroke();
+  // arms cradling the doll
+  line(92, 238, 124, 270, '#7b5f8a', 4);
+  line(126, 238, 148, 262, '#7b5f8a', 4);
+
+  // Pups: round head and blue onesie.
+  circle(142, 270, 15, '#4f6f9a', 3, 'rgba(247, 222, 202, 0.9)');
+  ctx.fillStyle = '#4f7fb8';
+  ctx.beginPath();
+  ctx.roundRect(126, 286, 34, 38, 9);
+  ctx.fill();
+  ctx.strokeStyle = '#3d5f8a';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  // tiny eyes and smile
+  circle(136, 268, 1.6, '#3b2b22', 2, '#3b2b22');
+  circle(148, 268, 1.6, '#3b2b22', 2, '#3b2b22');
+  ctx.strokeStyle = '#8b4034';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(142, 273, 5, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.stroke();
+  // tiny arms and legs of the doll
+  line(128, 300, 118, 312, '#4f7fb8', 3);
+  line(158, 300, 169, 312, '#4f7fb8', 3);
+  line(136, 324, 133, 338, '#4f7fb8', 3);
+  line(150, 324, 153, 338, '#4f7fb8', 3);
+
+  // Child's block letters and little arrows.
+  ctx.fillStyle = '#43506a';
+  ctx.font = '700 17px Georgia, "Times New Roman", serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('ПУПС', 142, 352);
+  ctx.fillStyle = '#6b4a6b';
+  ctx.fillText('НЯНЕЧКА', 106, 176);
+  ctx.fillStyle = '#8a5a2a';
+  ctx.fillText('СВЕТ', 250, 250);
+  ctx.fillStyle = '#4f6f3c';
+  ctx.fillText('ДОМ', 239, 182);
+  ctx.strokeStyle = '#6b4a6b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(98, 180);
+  ctx.lineTo(104, 188);
+  ctx.stroke();
+  ctx.restore();
 }

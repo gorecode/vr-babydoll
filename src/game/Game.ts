@@ -27,9 +27,9 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { audio } from '../audio/AudioEngine';
 import { Hud, QualityMode } from '../ui/Hud';
-import { Basement, NoteMarker } from './Basement';
+import { Basement, DrawingMarker, NoteMarker, RadioMarker } from './Basement';
 import { HandRig, HandsAsset, loadHandsAsset, orientHand } from './Hands';
-import { GameEvent, GameProgress, LULLABY_SECONDS, NOTES } from './logic';
+import { DRAWING, GameEvent, GameProgress, LULLABY_SECONDS, NOTES, RADIO } from './logic';
 import { Pups, PupsAnchor } from './Pups';
 import {
   clampToRoom,
@@ -202,6 +202,8 @@ export class Game {
   private hoverAnchor: PupsAnchor | null = null;
   private hoverPoint = new Vector3();
   private hoverNote: NoteMarker | null = null;
+  private hoverRadio: RadioMarker | null = null;
+  private hoverDrawing: DrawingMarker | null = null;
   private hasHover = false;
   private hoverPickDistance = 0;
   private prevGesturePoint = new Vector3();
@@ -232,7 +234,15 @@ export class Game {
   // ending
   private endingCountdown: number | null = null;
   private endingShown = false;
-  private endingSummary: { variant: 'warm' | 'bitter'; trust: number; notesRead: number; notesTotal: number; elapsedSeconds: number } | null = null;
+  private endingSummary: {
+    variant: 'warm' | 'bitter';
+    trust: number;
+    notesRead: number;
+    notesTotal: number;
+    elapsedSeconds: number;
+    radioHeard: boolean;
+    drawingCollected: boolean;
+  } | null = null;
   private epilogue = false;
   private exitShown = false;
 
@@ -405,6 +415,8 @@ export class Game {
       onEndingStay: () => this.stayAfterEnding(),
       onHandModeToggle: () => this.toggleHandMode(),
       onPhotoToggle: () => this.togglePhotoMode(),
+      onDrawingClose: () => this.closeDrawing(),
+      onRadioStop: () => this.stopRadio(),
     });
     this.hud.setHandMode(this.handMode);
 
@@ -743,10 +755,13 @@ export class Game {
 
   private resetRun(): void {
     this.setPhotoMode(false);
+    this.stopRadio();
     this.progress.reset();
     this.lastTrust = this.progress.trust;
     this.pups.resetAll();
     this.basement.restoreNotes();
+    this.basement.restoreDrawing();
+    this.basement.setRadioActive(false);
     this.basement.setDoorTarget(false);
     this.basement.setLampLevel(1);
     this.basement.setCradleHighlight(false);
@@ -759,6 +774,8 @@ export class Game {
     this.grab = null;
     this.hoverAnchor = null;
     this.hoverNote = null;
+    this.hoverRadio = null;
+    this.hoverDrawing = null;
     this.hasHover = false;
     this.hasPrevGesturePoint = false;
     this.shakeTime = 0;
@@ -778,7 +795,11 @@ export class Game {
     this.stopMusic();
     this.hud.hideEnding();
     this.hud.hideExit();
+    this.hud.hideDrawing();
+    this.hud.hideRadioTranscript();
+    this.hud.setEpilogueHint(false);
     this.hud.closeNote();
+    this.hud.closeDrawing();
     this.hud.closePause();
     this.hud.closeHelp();
     this.hud.clearToasts();
@@ -813,7 +834,8 @@ export class Game {
 
   private openPause(): void {
     if (this.phase !== 'playing') return;
-    if (this.hud.isEndingOpen || this.hud.isExitOpen || this.hud.isNoteOpen || this.hud.isHelpOpen) return;
+    if (this.hud.isEndingOpen || this.hud.isExitOpen || this.hud.isNoteOpen || this.hud.isDrawingOpen || this.hud.isHelpOpen) return;
+    this.stopRadio();
     this.setPhotoMode(false);
     // Opening the menu mid-carry lowers the doll gently instead of dropping it.
     if (this.grab) this.cancelGrabSafely();
@@ -835,14 +857,18 @@ export class Game {
     if (this.phase !== 'playing') return;
     this.epilogue = true;
     this.exitShown = false;
+    this.stopRadio();
     this.setPhotoMode(false);
     this.hud.enterGame(this.canVR, false);
+    this.hud.setEpilogueHint(true);
     this.keys.clear();
     this.looking = false;
     this.resetTouchInput();
     this.grab = null;
     this.hoverAnchor = null;
     this.hoverNote = null;
+    this.hoverRadio = null;
+    this.hoverDrawing = null;
     this.activeHand = 'R';
     this.handMode = 'stroke';
     this.hud.setHandMode('stroke');
@@ -882,19 +908,24 @@ export class Game {
     this.grab = null;
     this.hoverAnchor = null;
     this.hoverNote = null;
+    this.hoverRadio = null;
+    this.hoverDrawing = null;
     this.hasHover = false;
+    this.stopRadio();
     this.setPhotoMode(false);
+    this.hud.setEpilogueHint(false);
     this.basement.flickerBurst(0.5);
     audio.playSfx('door', { volume: 0.9, pan: this.panForPoint(DOOR.x, 1.1, DOOR.z, 0.7) });
-    const summary =
-      this.endingSummary ??
-      {
-        variant: this.progress.endingVariant ?? 'bitter',
-        trust: this.progress.snapshot().trust,
-        notesRead: this.progress.notesRead.size,
-        notesTotal: NOTES.length,
-        elapsedSeconds: this.elapsedRun,
-      };
+    const snap = this.progress.snapshot();
+    const summary = {
+      variant: this.endingSummary?.variant ?? this.progress.endingVariant ?? 'bitter',
+      trust: snap.trust,
+      notesRead: snap.notesRead.length,
+      notesTotal: NOTES.length,
+      elapsedSeconds: this.elapsedRun,
+      radioHeard: snap.radioHeard,
+      drawingCollected: snap.drawingCollected,
+    };
     this.hud.showExit(summary);
   }
 
@@ -903,10 +934,16 @@ export class Game {
     this.keys.clear();
   }
 
+  private closeDrawing(): void {
+    this.hud.closeDrawing();
+    this.keys.clear();
+  }
+
   private readNote(id: string): void {
     if (this.phase !== 'playing' || this.grab || this.hud.isPaused) return;
     const note = this.progress.readNote(id);
     if (!note) return;
+    this.stopRadio();
     const marker = this.basement.getNoteById(id);
     const notePan = marker
       ? this.panForPoint(marker.mesh.position.x, marker.mesh.position.y, marker.mesh.position.z, 0.8)
@@ -919,8 +956,53 @@ export class Game {
       this.hasHover = false;
       this.hoverAnchor = null;
       this.hoverNote = null;
+      this.hoverRadio = null;
+      this.hoverDrawing = null;
     }
     this.processProgressEvents();
+  }
+
+  private readDrawing(): void {
+    if (this.phase !== 'playing' || this.grab || this.hud.isPaused || this.hud.isModalOpen) return;
+    this.stopRadio();
+    const first = this.progress.collectDrawing();
+    const focus = this.basement.drawingFocus;
+    const pan = this.panForPoint(focus.x, focus.y, focus.z, 0.8);
+    this.basement.markDrawingCollected();
+    audio.playSfx('paper', { volume: first ? 0.8 : 0.45, pan });
+    if (!this.xrActive) {
+      this.hud.openDrawing(DRAWING);
+      this.hasHover = false;
+      this.hoverAnchor = null;
+      this.hoverNote = null;
+      this.hoverRadio = null;
+      this.hoverDrawing = null;
+    }
+    if (first) this.processProgressEvents();
+  }
+
+  private toggleRadio(): void {
+    if (this.phase !== 'playing' || this.grab || this.hud.isPaused || this.progress.asleep) return;
+    if (this.progress.radioPlaying) {
+      this.stopRadio();
+      return;
+    }
+    void this.unlockAudio();
+    if (!this.progress.startRadio()) return;
+    audio.startTape();
+    this.basement.setRadioActive(true);
+    this.basement.flickerBurst(0.25);
+    const focus = this.basement.radioFocus;
+    audio.playSfx('paper', { volume: 0.22, pan: this.panForPoint(focus.x, focus.y, focus.z, 0.8) });
+    this.hud.showRadioTranscript();
+    this.processProgressEvents();
+  }
+
+  private stopRadio(): void {
+    this.progress.stopRadio();
+    audio.stopTape();
+    this.basement.setRadioActive(false);
+    this.hud.hideRadioTranscript();
   }
 
   private nearestNote(): NoteMarker | null {
@@ -934,6 +1016,45 @@ export class Game {
       if (d < bestD) {
         bestD = d;
         best = n;
+      }
+    }
+    return best;
+  }
+
+  private nearestLore():
+    | { kind: 'note'; note: NoteMarker }
+    | { kind: 'drawing'; drawing: DrawingMarker }
+    | { kind: 'radio'; radio: RadioMarker }
+    | null {
+    const px = this.xrActive ? this.playerRig.position.x : this.playerPos.x;
+    const pz = this.xrActive ? this.playerRig.position.z : this.playerPos.z;
+    let best: { kind: 'note'; note: NoteMarker } | { kind: 'drawing'; drawing: DrawingMarker } | { kind: 'radio'; radio: RadioMarker } | null = null;
+    let bestScore = 1;
+    for (const n of this.basement.notes) {
+      if (n.collected) continue;
+      const d = Math.hypot(n.mesh.position.x - px, n.mesh.position.z - pz);
+      const score = d / 1.7;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { kind: 'note', note: n };
+      }
+    }
+    const drawing = this.basement.drawingMarker;
+    if (drawing) {
+      const d = Math.hypot(drawing.mesh.position.x - px, drawing.mesh.position.z - pz);
+      const score = d / 1.8;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { kind: 'drawing', drawing };
+      }
+    }
+    const radio = this.basement.radioMarker;
+    if (radio) {
+      const d = Math.hypot(radio.group.position.x - px, radio.group.position.z - pz);
+      const score = d / 1.45;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { kind: 'radio', radio };
       }
     }
     return best;
@@ -1024,17 +1145,25 @@ export class Game {
       case 'sleep':
         this.onSleep();
         break;
-      case 'ending':
+      case 'ending': {
+        const snap = this.progress.snapshot();
         this.endingSummary = {
           variant: event.variant,
-          trust: this.progress.snapshot().trust,
-          notesRead: this.progress.notesRead.size,
+          trust: snap.trust,
+          notesRead: snap.notesRead.length,
           notesTotal: NOTES.length,
           elapsedSeconds: this.elapsedRun,
+          radioHeard: snap.radioHeard,
+          drawingCollected: snap.drawingCollected,
         };
         break;
+      }
       case 'note':
         this.hud.bumpTrust('good');
+        break;
+      case 'lore':
+        if (event.id === 'radio' && event.first) this.hud.toast(RADIO.toast, 'good', 3200);
+        else if (event.id === 'drawing' && event.first) this.hud.toast(DRAWING.toast, 'good', 2600);
         break;
       case 'carry-start':
       case 'carry-end':
@@ -1044,6 +1173,7 @@ export class Game {
   }
 
   private onSleep(): void {
+    this.stopRadio();
     this.pups.setAsleep(true);
     this.grab = null;
     this.hoverAnchor = null;
@@ -1065,6 +1195,7 @@ export class Game {
     this.looking = false;
     this.stepAccum = 0;
     this.resetTouchInput();
+    this.stopRadio();
     this.setPhotoMode(false);
     // Losing focus mid-carry must not count as a drop: lower Pups gently instead.
     if (this.grab) this.cancelGrabSafely();
@@ -1087,8 +1218,11 @@ export class Game {
     if (this.photoMode === active) return;
     this.photoMode = active;
     if (active) {
+      this.stopRadio();
       this.hoverAnchor = null;
       this.hoverNote = null;
+      this.hoverRadio = null;
+      this.hoverDrawing = null;
       this.hasHover = false;
       this.hasPrevGesturePoint = false;
       this.resetTouchInput();
@@ -1173,6 +1307,21 @@ export class Game {
     }
     if (this.grab) return;
     void this.unlockAudio();
+    if (this.hoverDrawing) {
+      const d = this.cameraWorldPos(this._v2).distanceTo(this.hoverDrawing.mesh.position);
+      if (d <= 3.5) {
+        this.readDrawing();
+        return;
+      }
+    }
+    if (this.hoverRadio) {
+      const focus = this.basement.radioFocus;
+      const d = this.cameraWorldPos(this._v2).distanceTo(focus);
+      if (d <= 3.5) {
+        this.toggleRadio();
+        return;
+      }
+    }
     if (this.hoverNote) {
       const d = this.cameraWorldPos(this._v2).distanceTo(this.hoverNote.mesh.position);
       if (d <= 3.4) {
@@ -1240,6 +1389,16 @@ export class Game {
       // pointer capture is optional
     }
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const drawingHit = this.basement.pickDrawing(this.raycaster);
+    if (drawingHit && this.cameraWorldPos(this._v2).distanceTo(drawingHit.mesh.position) <= 3.5) {
+      this.readDrawing();
+      return;
+    }
+    const radioHit = this.basement.pickRadio(this.raycaster);
+    if (radioHit && this.cameraWorldPos(this._v2).distanceTo(this.basement.radioFocus) <= 3.5) {
+      this.toggleRadio();
+      return;
+    }
     const noteHit = this.basement.pickNote(this.raycaster);
     if (noteHit && this.cameraWorldPos(this._v2).distanceTo(noteHit.mesh.position) <= 3.4) {
       this.readNote(noteHit.id);
@@ -1445,6 +1604,7 @@ export class Game {
     }
     if (this.hud.isModalOpen) {
       if (code === 'KeyE' && this.hud.isNoteOpen) this.closeNote();
+      else if (code === 'KeyE' && this.hud.isDrawingOpen) this.closeDrawing();
       else if (code === 'KeyH' || code === 'F1') this.hud.closeHelp();
       return;
     }
@@ -1474,6 +1634,7 @@ export class Game {
           this.hud.toast('Сначала отпусти Пупса — или нажми Esc, чтобы бережно опустить его', 'info', 2400);
           break;
         }
+        this.stopRadio();
         this.hud.openHelp();
         this.keys.clear();
         break;
@@ -1500,6 +1661,10 @@ export class Game {
       this.closeNote();
       return;
     }
+    if (this.hud.isDrawingOpen) {
+      this.closeDrawing();
+      return;
+    }
     if (this.hud.isHelpOpen) {
       this.hud.closeHelp();
       return;
@@ -1523,12 +1688,23 @@ export class Game {
       return;
     }
     if (this.progress.asleep) return;
+    if (this.hoverDrawing) {
+      this.readDrawing();
+      return;
+    }
+    if (this.hoverRadio) {
+      this.toggleRadio();
+      return;
+    }
     if (this.hoverNote) {
       this.readNote(this.hoverNote.id);
       return;
     }
-    const near = this.nearestNote();
-    if (near) this.readNote(near.id);
+    const near = this.nearestLore();
+    if (!near) return;
+    if (near.kind === 'note') this.readNote(near.note.id);
+    else if (near.kind === 'drawing') this.readDrawing();
+    else this.toggleRadio();
   }
 
   // ─────────────────────────── grabbing ───────────────────────────
@@ -1765,6 +1941,8 @@ export class Game {
       this.hud.setHoverLabel(null);
       this.hoverAnchor = null;
       this.hoverNote = null;
+      this.hoverRadio = null;
+      this.hoverDrawing = null;
       this.hasHover = false;
       return;
     }
@@ -1776,6 +1954,8 @@ export class Game {
       this.hud.setHoverLabel(null);
       this.hoverAnchor = null;
       this.hoverNote = null;
+      this.hoverRadio = null;
+      this.hoverDrawing = null;
       this.hasHover = false;
       return;
     }
@@ -1799,6 +1979,8 @@ export class Game {
       }
       this.hoverAnchor = null;
       this.hoverNote = null;
+      this.hoverRadio = null;
+      this.hoverDrawing = null;
       this.hasHover = false;
       this.hud.setPointer(this.pointerClient.x, this.pointerClient.y, true, this.progress.trust < 25);
       this.hud.setHoverLabel(this.grabLabel(), this.pointerClient.x, this.pointerClient.y);
@@ -1811,6 +1993,8 @@ export class Game {
     // (or a mouse is hovering on a hybrid device), never as a sticky last-touch point.
     const allowHover = !this.touchMode || this.touchHoverActive || (this.hoverFromMouse && this.pointerInside);
     const noteHit = allowHover ? this.basement.pickNote(this.raycaster) : null;
+    const drawingHit = allowHover ? this.basement.pickDrawing(this.raycaster) : null;
+    const radioHit = allowHover ? this.basement.pickRadio(this.raycaster) : null;
     const anchorPick = allowHover ? this.pups.pick(ray, false) : null;
     const grabPick = allowHover ? this.pups.pick(ray, true) : null;
     const babyDist = this.cameraWorldPos(this._v2).distanceTo(this.pups.root.position);
@@ -1821,10 +2005,27 @@ export class Game {
       allowHover && !asleep && noteHit && this.cameraWorldPos(this._v2).distanceTo(noteHit.mesh.position) < 3.6
         ? noteHit
         : null;
+    const hoverDrawing =
+      allowHover && !asleep && drawingHit && this.cameraWorldPos(this._v2).distanceTo(drawingHit.mesh.position) < 3.5
+        ? drawingHit
+        : null;
+    const hoverRadio =
+      allowHover && !asleep && radioHit && this.cameraWorldPos(this._v2).distanceTo(this.basement.radioFocus) < 3.5
+        ? radioHit
+        : null;
 
     this.hoverAnchor = hoverPick?.anchor ?? null;
     this.hoverPickDistance = hoverPick?.distance ?? 0;
     this.hoverNote = hoverNote;
+    this.hoverDrawing = hoverDrawing;
+    this.hoverRadio = hoverRadio;
+    const hoverLorePoint = hoverNote
+      ? hoverNote.mesh.position
+      : hoverDrawing
+        ? hoverDrawing.mesh.position
+        : hoverRadio
+          ? this.basement.radioFocus
+          : null;
     let gestureAnchor: PupsAnchor | null = null;
     const gesturePoint = this._gesturePoint;
     if (hoverPick) {
@@ -1833,8 +2034,8 @@ export class Game {
       gesturePoint.copy(p);
       this.hasHover = true;
       this.hoverPoint.copy(p);
-    } else if (hoverNote) {
-      gesturePoint.copy(hoverNote.mesh.position);
+    } else if (hoverLorePoint) {
+      gesturePoint.copy(hoverLorePoint);
       this.hasHover = false;
     } else {
       this.hasHover = false;
@@ -1879,7 +2080,7 @@ export class Game {
     }
 
     // Hover ring/label/prompt
-    const onInteractive = !!(hoverPick || hoverNote);
+    const onInteractive = !!(hoverPick || hoverNote || hoverDrawing || hoverRadio);
     if (allowHover) {
       this.hud.setPointer(this.pointerClient.x, this.pointerClient.y, onInteractive || this.pointerNdc.lengthSq() > 0, false);
     } else {
@@ -1889,6 +2090,15 @@ export class Game {
       const idx = Math.max(0, NOTES.findIndex((n) => n.id === hoverNote.id));
       const noteSuffix = this.touchMode ? ' · коснись' : ' · [E]';
       this.hud.setHoverLabel(`Записка ${['I', 'II', 'III'][idx] ?? ''}${noteSuffix}`, this.pointerClient.x, this.pointerClient.y);
+    } else if (hoverDrawing) {
+      this.hud.setHoverLabel(this.touchMode ? 'Рисунок · коснись' : 'Рисунок · [E]', this.pointerClient.x, this.pointerClient.y);
+    } else if (hoverRadio) {
+      const action = this.progress.radioPlaying ? 'остановить' : 'включить';
+      this.hud.setHoverLabel(
+        this.touchMode ? `Магнитофон · ${action}` : `Магнитофон · ${action} [E]`,
+        this.pointerClient.x,
+        this.pointerClient.y,
+      );
     } else if (hoverPick) {
       const a = hoverPick.anchor;
       let label: string;
@@ -1904,29 +2114,63 @@ export class Game {
     } else {
       this.hud.setHoverLabel(null);
     }
-    this.updatePrompt(hoverPick?.anchor ?? null, hoverNote, inReach);
+    this.updatePrompt(hoverPick?.anchor ?? null, hoverNote, inReach, hoverDrawing, hoverRadio);
 
     // Desktop hands
     for (const rig of rigs) rig.root.visible = true;
-    this.updateDesktopHands(dt, hoverPick, hoverNote, gesturePoint);
+    this.updateDesktopHands(dt, hoverPick, hoverLorePoint, gesturePoint);
     void grabPick;
   }
 
-  private updatePrompt(hover: PupsAnchor | null, note: NoteMarker | null, inReach: boolean): void {
+  private updatePrompt(
+    hover: PupsAnchor | null,
+    note: NoteMarker | null,
+    inReach: boolean,
+    drawing: DrawingMarker | null = null,
+    radio: RadioMarker | null = null,
+  ): void {
     const snap = this.progress.snapshot();
     if (snap.asleep) {
       if (this.epilogue) {
         if (this.isAtExitDoor()) {
           this.hud.setPrompt(
-            this.touchMode ? 'Коснись двери, чтобы выйти' : '[E] или клик по двери — выйти из подвала',
+            this.touchMode ? 'Коснись двери, чтобы выйти из подвала' : '[E] или клик по двери — выйти из подвала',
             'active',
           );
         } else {
-          this.hud.setPrompt('Дверь открыта. Подойди к двери, чтобы выйти.', 'active');
+          this.hud.setPrompt(
+            this.touchMode
+              ? 'Дверь открыта. Подойди к двери и коснись её, чтобы выйти.'
+              : 'Дверь открыта. Подойди к двери и нажми [E] или кликни по ней, чтобы выйти.',
+            'active',
+          );
         }
       } else {
         this.hud.setPrompt('Пупс уснул. Дверь открыта — можно осмотреться или начать заново.', 'active');
       }
+      return;
+    }
+    if (radio) {
+      if (this.touchMode) {
+        this.hud.setPrompt(
+          this.progress.radioPlaying
+            ? 'Коснись магнитофона, чтобы остановить запись'
+            : 'Коснись магнитофона, чтобы включить старую запись',
+          'active',
+        );
+      } else {
+        this.hud.setPrompt(
+          this.progress.radioPlaying ? '[E] — остановить запись' : '[E] — включить старую запись',
+          'active',
+        );
+      }
+      return;
+    }
+    if (drawing) {
+      this.hud.setPrompt(
+        this.touchMode ? 'Коснись рисунка, чтобы рассмотреть его' : '[E] — рассмотреть рисунок',
+        'active',
+      );
       return;
     }
     if (note) {
@@ -1945,12 +2189,33 @@ export class Game {
       );
       return;
     }
-    const near = this.nearestNote();
+    const near = this.nearestLore();
     if (!hover && near) {
-      this.hud.setPrompt(
-        this.touchMode ? 'Коснись записки рядом, чтобы прочитать' : '[E] — прочитать записку рядом',
-        'active',
-      );
+      if (near.kind === 'note') {
+        this.hud.setPrompt(
+          this.touchMode ? 'Коснись записки рядом, чтобы прочитать' : '[E] — прочитать записку рядом',
+          'active',
+        );
+      } else if (near.kind === 'drawing') {
+        this.hud.setPrompt(
+          this.touchMode ? 'Коснись рисунка рядом, чтобы рассмотреть его' : '[E] — рассмотреть рисунок рядом',
+          'active',
+        );
+      } else if (this.touchMode) {
+        this.hud.setPrompt(
+          this.progress.radioPlaying
+            ? 'Коснись магнитофона рядом, чтобы остановить запись'
+            : 'Коснись магнитофона рядом, чтобы включить запись',
+          'active',
+        );
+      } else {
+        this.hud.setPrompt(
+          this.progress.radioPlaying
+            ? '[E] — остановить запись на магнитофоне'
+            : '[E] — включить старую запись на магнитофоне',
+          'active',
+        );
+      }
       return;
     }
     if (hover) {
@@ -2120,7 +2385,7 @@ export class Game {
   private updateDesktopHands(
     dt: number,
     hoverPick: { anchor: PupsAnchor; point: Vector3 } | null,
-    hoverNote: NoteMarker | null,
+    hoverLore: Vector3 | null,
     gesturePoint: Vector3,
   ): void {
     const camPos = this._camPos;
@@ -2141,8 +2406,8 @@ export class Game {
       wrist.copy(hoverPick.point).addScaledVector(forward, -0.128).addScaledVector(camRight, 0.04).addScaledVector(camUp, -0.016);
       curl = hoverPick.anchor.kind === 'limb' ? 0.32 : 0.26;
       spread = 1.05;
-    } else if (hoverNote) {
-      wrist.copy(hoverNote.mesh.position).addScaledVector(forward, -0.12).addScaledVector(camRight, 0.035).addScaledVector(camUp, -0.025);
+    } else if (hoverLore) {
+      wrist.copy(hoverLore).addScaledVector(forward, -0.12).addScaledVector(camRight, 0.035).addScaledVector(camUp, -0.025);
       curl = 0.34;
       spread = 1.0;
     } else {
@@ -2347,6 +2612,7 @@ export class Game {
         const activePlay = !this.hud.isPaused && !this.hud.isModalOpen;
         if (activePlay) {
           this.progress.update(dt);
+          if (this.progress.advanceRadio(dt)) this.stopRadio();
           if (!this.progress.asleep) this.elapsedRun += dt;
         }
         this.pups.update(dt);
@@ -2392,18 +2658,22 @@ export class Game {
 
   private showEnding(): void {
     if (!this.endingSummary) {
+      const snap = this.progress.snapshot();
       this.endingSummary = {
         variant: this.progress.endingVariant ?? 'bitter',
-        trust: this.progress.snapshot().trust,
-        notesRead: this.progress.notesRead.size,
+        trust: snap.trust,
+        notesRead: snap.notesRead.length,
         notesTotal: NOTES.length,
         elapsedSeconds: this.elapsedRun,
+        radioHeard: snap.radioHeard,
+        drawingCollected: snap.drawingCollected,
       };
     }
     this.endingShown = true;
     this.keys.clear();
     this.looking = false;
     this.setPhotoMode(false);
+    this.hud.setEpilogueHint(false);
     this.hud.showEnding(this.endingSummary);
   }
 
@@ -2429,6 +2699,9 @@ export class Game {
     if (this.phase === 'loading') return;
     const snap = this.progress.snapshot();
     this.hud.update(snap);
+    if (snap.radioPlaying) {
+      this.hud.updateRadioProgress(snap.radioElapsed / RADIO.durationSeconds);
+    }
     if (this.phase === 'playing' && !this.pups.isGrabbing && !this.hud.isModalOpen) {
       // In XR there is no DOM prompt, but keep it consistent for when the headset is removed.
       if (this.xrActive) this.updatePrompt(null, null, true);
@@ -2541,6 +2814,7 @@ export class Game {
     }
     this.xrActive = true;
     this.xrStepAccum = 0;
+    this.stopRadio();
     this.setPhotoMode(false);
     this.xrSaved = { x: this.playerPos.x, z: this.playerPos.z, yaw: this.yaw, pitch: this.pitch };
     this.keys.clear();
@@ -2926,6 +3200,8 @@ export class Game {
         basement: this.basement.getDebugState(),
         hoverAnchor: this.hoverAnchor?.id ?? null,
         hoverNote: this.hoverNote?.id ?? null,
+        hoverRadio: this.hoverRadio?.id ?? null,
+        hoverDrawing: this.hoverDrawing?.id ?? null,
         grab: this.grab
           ? { anchorId: this.grab.anchorId, mode: this.grab.mode, lifted: this.pups.bodyLifted, handSpeed: this.grab.handSpeed }
           : null,
@@ -2957,6 +3233,14 @@ export class Game {
         if (!n) return null;
         return { ...this.projectWorld(n.mesh.position), world: n.mesh.position.toArray() };
       },
+      projectRadio: () => {
+        const p = this.basement.radioFocus;
+        return { ...this.projectWorld(p), world: p.toArray() };
+      },
+      projectDrawing: () => {
+        const p = this.basement.drawingFocus;
+        return { ...this.projectWorld(p), world: p.toArray() };
+      },
       projectPoint: (x: number, y: number, z: number) => this.projectWorld(new Vector3(x, y, z)),
       teleport: (x: number, z: number, yaw = 0, pitch = -0.35) => {
         const oldCam = this.cameraWorldPos(new Vector3());
@@ -2981,7 +3265,11 @@ export class Game {
       restart: () => this.restartRun(),
       clearPose: () => this.clearPose(false),
       readNote: (id: string) => this.readNote(id),
+      readDrawing: () => this.readDrawing(),
       closeNote: () => this.closeNote(),
+      closeDrawing: () => this.closeDrawing(),
+      toggleRadio: () => this.toggleRadio(),
+      stopRadio: () => this.stopRadio(),
       openPause: () => this.openPause(),
       closePause: () => this.closePause(),
       stayAfterEnding: () => this.stayAfterEnding(),

@@ -4,6 +4,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
+  CircleGeometry,
   Color,
   ConeGeometry,
   DirectionalLight,
@@ -29,6 +30,7 @@ import {
   Vector3,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRAWING, paintChildDrawing } from './logic';
 import { CRADLE, DOOR, ROOM, TABLE } from './world';
 
 export interface NoteMarker {
@@ -37,6 +39,26 @@ export interface NoteMarker {
   glow: Sprite;
   collected: boolean;
 }
+
+export interface RadioMarker {
+  id: 'radio';
+  group: Group;
+  meshes: Mesh[];
+  glow: Sprite;
+  ledMat: MeshStandardMaterial;
+  active: boolean;
+}
+
+export interface DrawingMarker {
+  id: 'drawing';
+  mesh: Mesh;
+  glow: Sprite;
+  collected: boolean;
+}
+
+const RADIO_POS = new Vector3(1.35, 0.462, 1.0);
+const RADIO_YAW = -0.82;
+const DRAWING_POS = new Vector3(0.27, 0.846, 0.24);
 
 const LAMP_POS = new Vector3(0, 2.15, -0.35);
 const LAMP_FOCUS = new Vector3(0, 0.86, -0.35);
@@ -171,12 +193,28 @@ function makeNoteTexture(roman: string): CanvasTexture | null {
   return tex;
 }
 
+function makeDrawingTexture(): CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 640;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  paintChildDrawing(ctx, c.width, c.height);
+  const tex = new CanvasTexture(c);
+  tex.colorSpace = 'srgb';
+  return tex;
+}
+
 /** Procedural + GLB basement, lights, notes, lamp, door and atmosphere. */
 export class Basement {
   readonly root = new Group();
   readonly notes: NoteMarker[] = [];
   usingFallback = false;
   loaded = false;
+  private radio: RadioMarker | null = null;
+  private drawing: DrawingMarker | null = null;
+  private readonly loreHits: Intersection<Object3D>[] = [];
 
   private gltfRoot: Object3D | null = null;
   private lampBulb: Object3D | null = null;
@@ -228,6 +266,7 @@ export class Basement {
     this.setupAtmosphere();
     this.setupCradleHighlight();
     this.setupNotes();
+    this.setupStoryProps();
     this.loaded = true;
   }
 
@@ -593,6 +632,190 @@ export class Basement {
     this.syncPickableNotes();
   }
 
+  private setupStoryProps(): void {
+    // Child's drawing on the near edge of the table, clear of Pups.
+    const dTex = makeDrawingTexture();
+    const dMat = new MeshStandardMaterial({
+      map: dTex ?? undefined,
+      color: dTex ? 0xffffff : 0xe8dcc0,
+      roughness: 0.94,
+      metalness: 0,
+      emissive: new Color(0x6b5634),
+      emissiveIntensity: 0.38,
+      side: DoubleSide,
+    });
+    const dMesh = new Mesh(new PlaneGeometry(0.2, 0.25), dMat);
+    dMesh.name = 'Drawing_Sheet';
+    dMesh.position.copy(DRAWING_POS);
+    dMesh.rotation.set(-Math.PI / 2 + 0.02, 0.08, 0.06);
+    dMesh.castShadow = true;
+    dMesh.receiveShadow = true;
+    dMesh.userData.drawing = true;
+    dMesh.userData.drawingId = DRAWING.id;
+    this.root.add(dMesh);
+
+    const dGlow = new Sprite(
+      new SpriteMaterial({
+        map: makeRadialTexture('rgba(255,224,160,0.9)', 'rgba(255,200,110,0.3)') ?? undefined,
+        color: 0xffd28a,
+        transparent: true,
+        opacity: 0.4,
+        depthWrite: false,
+        blending: AdditiveBlending,
+      }),
+    );
+    dGlow.position.copy(DRAWING_POS);
+    dGlow.position.y += 0.09;
+    dGlow.scale.set(0.46, 0.46, 1);
+    this.root.add(dGlow);
+    this.drawing = { id: 'drawing', mesh: dMesh, glow: dGlow, collected: false };
+
+    // Old tape recorder / radio on the stool near the entrance.
+    const group = new Group();
+    group.name = 'Radio';
+    group.position.copy(RADIO_POS);
+    group.rotation.y = RADIO_YAW;
+    const bodyMat = new MeshStandardMaterial({ color: 0x2a241e, roughness: 0.62, metalness: 0.15 });
+    const panelMat = new MeshStandardMaterial({ color: 0x3b332a, roughness: 0.55, metalness: 0.25 });
+    const trimMat = new MeshStandardMaterial({ color: 0x8b7c63, roughness: 0.42, metalness: 0.55 });
+    const darkMat = new MeshStandardMaterial({ color: 0x141210, roughness: 0.72 });
+    const redMat = new MeshStandardMaterial({ color: 0x8f3a2b, roughness: 0.5 });
+    const meshes: Mesh[] = [];
+    const addBox = (
+      name: string,
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      y: number,
+      z: number,
+      mat: MeshStandardMaterial,
+      cast = true,
+    ): Mesh => {
+      const mesh = new Mesh(new BoxGeometry(w, h, d), mat);
+      mesh.name = name;
+      mesh.position.set(x, y, z);
+      mesh.castShadow = cast;
+      mesh.receiveShadow = true;
+      mesh.userData.radio = true;
+      group.add(mesh);
+      meshes.push(mesh);
+      return mesh;
+    };
+    addBox('Radio_Body', 0.34, 0.18, 0.13, 0, 0.1, 0, bodyMat);
+    addBox('Radio_Front', 0.31, 0.145, 0.012, 0, 0.1, 0.069, panelMat, false);
+
+    const speaker = new Mesh(new CircleGeometry(0.055, 24), darkMat);
+    speaker.name = 'Radio_Speaker';
+    speaker.position.set(-0.092, 0.1, 0.076);
+    speaker.userData.radio = true;
+    group.add(speaker);
+    meshes.push(speaker);
+    for (let i = 0; i < 4; i += 1) {
+      addBox(`Radio_Grille_${i}`, 0.086, 0.007, 0.004, -0.092, 0.064 + i * 0.024, 0.079, trimMat, false);
+    }
+    addBox('Radio_Window', 0.13, 0.075, 0.006, 0.075, 0.115, 0.077, darkMat, false);
+    for (const sx of [-0.032, 0.032]) {
+      const reel = new Mesh(new CircleGeometry(0.015, 16), trimMat);
+      reel.name = 'Radio_Reel';
+      reel.position.set(0.075 + sx, 0.122, 0.082);
+      reel.userData.radio = true;
+      group.add(reel);
+      meshes.push(reel);
+    }
+    addBox('Radio_Label', 0.06, 0.018, 0.004, 0.075, 0.084, 0.082, trimMat, false);
+    for (let i = 0; i < 5; i += 1) {
+      addBox(`Radio_Key_${i}`, 0.03, 0.014, 0.016, -0.08 + i * 0.04, 0.027, 0.077, i === 2 ? redMat : trimMat, false);
+    }
+    addBox('Radio_Handle_L', 0.012, 0.05, 0.012, -0.1, 0.212, 0, trimMat, false);
+    addBox('Radio_Handle_R', 0.012, 0.05, 0.012, 0.1, 0.212, 0, trimMat, false);
+    addBox('Radio_Handle_Top', 0.214, 0.014, 0.016, 0, 0.242, 0, trimMat, false);
+    const ledMat = new MeshStandardMaterial({
+      color: 0xff5a3a,
+      emissive: new Color(0xff3a1a),
+      emissiveIntensity: 0.25,
+      roughness: 0.4,
+    });
+    const led = new Mesh(new SphereGeometry(0.009, 10, 8), ledMat);
+    led.name = 'Radio_Led';
+    led.position.set(0.132, 0.158, 0.079);
+    led.userData.radio = true;
+    group.add(led);
+    meshes.push(led);
+    this.root.add(group);
+
+    const rGlow = new Sprite(
+      new SpriteMaterial({
+        map: makeRadialTexture('rgba(255,196,130,0.9)', 'rgba(255,160,90,0.28)') ?? undefined,
+        color: 0xffc08a,
+        transparent: true,
+        opacity: 0.35,
+        depthWrite: false,
+        blending: AdditiveBlending,
+      }),
+    );
+    rGlow.position.set(RADIO_POS.x, RADIO_POS.y + 0.16, RADIO_POS.z);
+    rGlow.scale.set(0.46, 0.46, 1);
+    this.root.add(rGlow);
+    this.radio = { id: 'radio', group, meshes, glow: rGlow, ledMat, active: false };
+  }
+
+  get radioMarker(): RadioMarker | null {
+    return this.radio;
+  }
+
+  get drawingMarker(): DrawingMarker | null {
+    return this.drawing;
+  }
+
+  get radioFocus(): Vector3 {
+    if (!this.radio) return new Vector3(1.3, 0.56, 1.04);
+    this.radio.group.updateWorldMatrix(true, false);
+    return new Vector3(0, 0.1, 0.072).applyMatrix4(this.radio.group.matrixWorld);
+  }
+
+  get drawingFocus(): Vector3 {
+    if (!this.drawing) return DRAWING_POS.clone();
+    return this.drawing.mesh.position.clone();
+  }
+
+  getDrawing(): DrawingMarker | null {
+    return this.drawing;
+  }
+
+  markDrawingCollected(): void {
+    if (!this.drawing) return;
+    this.drawing.collected = true;
+    this.drawing.glow.visible = false;
+  }
+
+  restoreDrawing(): void {
+    if (!this.drawing) return;
+    this.drawing.collected = false;
+    this.drawing.glow.visible = true;
+  }
+
+  setRadioActive(active: boolean): void {
+    if (!this.radio) return;
+    this.radio.active = active;
+  }
+
+  pickDrawing(raycaster: Raycaster): DrawingMarker | null {
+    if (!this.drawing || !this.drawing.mesh.visible) return null;
+    this.loreHits.length = 0;
+    raycaster.intersectObject(this.drawing.mesh, false, this.loreHits);
+    if (this.loreHits.length === 0) return null;
+    return this.drawing;
+  }
+
+  pickRadio(raycaster: Raycaster): RadioMarker | null {
+    if (!this.radio) return null;
+    this.loreHits.length = 0;
+    raycaster.intersectObjects(this.radio.meshes, false, this.loreHits);
+    if (this.loreHits.length === 0) return null;
+    return this.radio;
+  }
+
   private syncPickableNotes(): void {
     this.pickableNoteMeshes.length = 0;
     for (const note of this.notes) {
@@ -757,6 +980,20 @@ export class Basement {
       const s = 0.38 + 0.04 * Math.sin(elapsed * 2.0 + i);
       note.glow.scale.set(s, s, 1);
     }
+    if (this.drawing && !this.drawing.collected && this.drawing.glow.visible) {
+      (this.drawing.glow.material as SpriteMaterial).opacity = 0.32 + 0.12 * Math.sin(elapsed * 2.1 + 0.4);
+      const s = 0.42 + 0.04 * Math.sin(elapsed * 1.8);
+      this.drawing.glow.scale.set(s, s, 1);
+    }
+    if (this.radio) {
+      const active = this.radio.active;
+      (this.radio.glow.material as SpriteMaterial).opacity = active
+        ? 0.58 + 0.16 * Math.sin(elapsed * 9.0)
+        : 0.3 + 0.09 * Math.sin(elapsed * 2.2);
+      this.radio.ledMat.emissiveIntensity = active ? 2.8 + 0.8 * Math.sin(elapsed * 12) : 0.25;
+      const s = active ? 0.56 + 0.05 * Math.sin(elapsed * 6) : 0.44 + 0.03 * Math.sin(elapsed * 2.2);
+      this.radio.glow.scale.set(s, s, 1);
+    }
   }
 
   getDebugState(): {
@@ -767,6 +1004,10 @@ export class Basement {
     flicker: number;
     doorProgress: number;
     notes: string[];
+    hasRadio: boolean;
+    radioActive: boolean;
+    hasDrawing: boolean;
+    drawingCollected: boolean;
     room: typeof ROOM;
   } {
     return {
@@ -777,6 +1018,10 @@ export class Basement {
       flicker: this.flickerValue,
       doorProgress: this.doorOpenProgress,
       notes: this.notes.map((n) => n.id),
+      hasRadio: this.radio !== null,
+      radioActive: this.radio?.active ?? false,
+      hasDrawing: this.drawing !== null,
+      drawingCollected: this.drawing?.collected ?? false,
       room: ROOM,
     };
   }
