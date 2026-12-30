@@ -21,6 +21,13 @@ import {
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { solveTwoBone, TwoBoneSolution } from './ik';
 import {
+  CarrySwayPose,
+  computeCarrySway,
+  computeGazeAngles,
+  GazeAngles,
+  reactionEnvelope,
+} from './logic';
+import {
   clampToRoom,
   CRADLE_POSITION,
   CRADLE,
@@ -35,6 +42,8 @@ import {
 export type LimbId = 'armL' | 'armR' | 'legL' | 'legR';
 export type TickleZone = 'belly' | 'feet' | 'cheeks' | 'head';
 export type ReactionName = 'giggle' | 'cry' | 'surprise';
+export type LifeReactionName = 'yawn' | 'murmur' | 'squint';
+type AnyReactionName = ReactionName | 'blink' | LifeReactionName;
 
 export interface PupsAnchor {
   id: string;
@@ -243,12 +252,23 @@ export interface PupsDebugState {
   limbs: Record<string, { ik: boolean; target: [number, number, number] | null }>;
   baseClip: string;
   reaction: string | null;
+  gaze: [number, number, number];
+  gazeTarget: [number, number, number];
+  sway: { amount: number; phase: number; bounce: number; step: number };
+  breathing: number;
+  lifePose: { yawn: number; murmur: number; squint: number };
 }
 
 const REACTION_DURATIONS: Record<ReactionName, number> = {
   giggle: 1.9,
   cry: 2.2,
   surprise: 0.9,
+};
+
+const LIFE_REACTION_DURATIONS: Record<LifeReactionName, number> = {
+  yawn: 1.9,
+  murmur: 1.1,
+  squint: 0.85,
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -272,7 +292,9 @@ export class Pups {
   private actions = new Map<string, AnimationAction>();
   private baseAction: AnimationAction | null = null;
   private baseName: 'idle' | 'sleep' = 'idle';
-  private reaction: { name: ReactionName | 'blink'; remaining: number } | null = null;
+  private reaction: { name: AnyReactionName; actionName?: string; remaining: number } | null = null;
+  private lifeReaction: { kind: LifeReactionName; t: number; duration: number } | null = null;
+  private lifePose = { yawn: 0, murmur: 0, squint: 0 };
   private camera: PerspectiveCamera | null = null;
 
   private grab: GrabState | null = null;
@@ -291,6 +313,19 @@ export class Pups {
   private carryLookTarget = new Vector3();
   private headEuler = new Euler(0, 0, 0, 'XYZ');
   private headEulerTarget = new Euler(0, 0, 0, 'XYZ');
+  private headGaze: GazeAngles = { x: 0, y: 0, z: 0 };
+  private headGazeTarget: GazeAngles = { x: 0, y: 0, z: 0 };
+  private carryMoveTarget = 0;
+  private carryMove = 0;
+  private carryPhase = 0;
+  private stepBounce = 0;
+  private stepBounceVel = 0;
+  private readonly swayPose: CarrySwayPose = { bounce: 0, torso: 0, armL: 0, armR: 0, legL: 0, legR: 0 };
+  private breathPhase = 0;
+  private breathing = 0;
+  private readonly rigBasePos = new Vector3();
+  private readonly procState = new Map<Object3D, { quat: Quaternion; scale: Vector3 }>();
+  private readonly touchedBones: Object3D[] = [];
   private time = 0;
   private nextBlink = 2.5;
   private reactionTime = 0;
@@ -391,6 +426,9 @@ export class Pups {
     this.root.updateMatrixWorld(true);
     box = new Box3().setFromObject(rig, true);
     this.homeY = TABLE.topY + DOLL_SURFACE_OFFSET;
+    this.rigBasePos.copy(rig.position);
+    this.procState.clear();
+    this.touchedBones.length = 0;
     this.root.position.copy(HOME_TRANSFORM.position);
     this.root.quaternion.identity();
     this.root.updateMatrixWorld(true);
@@ -485,6 +523,7 @@ export class Pups {
 
   /** Put the doll back on the table, relaxed, awake. */
   resetAll(): void {
+    this.restoreProcedural();
     this.mixer?.stopAllAction();
     this.grab = null;
     this.bodyCarry = null;
@@ -495,6 +534,33 @@ export class Pups {
     this.fallVelocity = 0;
     this.headEuler.set(0, 0, 0);
     this.headEulerTarget.set(0, 0, 0);
+    this.headGaze.x = 0;
+    this.headGaze.y = 0;
+    this.headGaze.z = 0;
+    this.headGazeTarget.x = 0;
+    this.headGazeTarget.y = 0;
+    this.headGazeTarget.z = 0;
+    this.lifeReaction = null;
+    this.lifePose.yawn = 0;
+    this.lifePose.murmur = 0;
+    this.lifePose.squint = 0;
+    this.carryMoveTarget = 0;
+    this.carryMove = 0;
+    this.carryPhase = 0;
+    this.stepBounce = 0;
+    this.stepBounceVel = 0;
+    this.swayPose.bounce = 0;
+    this.swayPose.torso = 0;
+    this.swayPose.armL = 0;
+    this.swayPose.armR = 0;
+    this.swayPose.legL = 0;
+    this.swayPose.legR = 0;
+    this.breathPhase = 0;
+    this.breathing = 0;
+    if (this.rig) {
+      this.rig.position.copy(this.rigBasePos);
+      this.rig.rotation.set(0, 0, 0);
+    }
     for (const limb of this.limbs.values()) limb.ikTargetLocal = null;
     this.root.position.copy(HOME_TRANSFORM.position);
     this.root.quaternion.identity();
@@ -529,6 +595,21 @@ export class Pups {
       this.clearPose();
       this.headEuler.set(0, 0, 0);
       this.headEulerTarget.set(0, 0, 0);
+      this.headGaze.x = 0;
+      this.headGaze.y = 0;
+      this.headGaze.z = 0;
+      this.headGazeTarget.x = 0;
+      this.headGazeTarget.y = 0;
+      this.headGazeTarget.z = 0;
+      this.lifeReaction = null;
+      this.lifePose.yawn = 0;
+      this.lifePose.murmur = 0;
+      this.lifePose.squint = 0;
+      this.carryMoveTarget = 0;
+      this.stepBounce = 0;
+      this.stepBounceVel = 0;
+      this.breathPhase = 0;
+      this.breathing = 0.5;
       this.setStateBase('sleep');
     } else {
       this.setStateBase('idle');
@@ -874,13 +955,17 @@ export class Pups {
     if (this.baseName === name && this.baseAction) return;
     this.baseName = name;
     const prevBase = this.baseAction;
-    const react = this.reaction ? this.actions.get(this.reaction.name) : null;
+    const react = this.reaction ? this.actions.get(this.reaction.actionName ?? this.reaction.name) : null;
     if (react && this.reaction) {
       react.fadeOut(0.25);
     }
     if (this.reaction) {
       this.reaction = null;
     }
+    this.lifeReaction = null;
+    this.lifePose.yawn = 0;
+    this.lifePose.murmur = 0;
+    this.lifePose.squint = 0;
     prevBase?.fadeOut(0.35);
     const next = this.actions.get(name);
     if (next) {
@@ -894,11 +979,16 @@ export class Pups {
   /** Play a one-shot reaction clip (falls back to timing only if clip missing). */
   react(name: ReactionName): void {
     if (this.asleep || this.baseName === 'sleep') return;
+    this.lifeReaction = null;
+    this.lifePose.yawn = 0;
+    this.lifePose.murmur = 0;
+    this.lifePose.squint = 0;
     const duration = REACTION_DURATIONS[name];
     const action = this.actions.get(name);
     if (this.reaction) {
-      this.actions.get(this.reaction.name)?.fadeOut(0.08);
-    } else {
+      this.actions.get(this.reaction.actionName ?? this.reaction.name)?.fadeOut(0.08);
+    }
+    if (!this.reaction || !this.reaction.actionName) {
       this.baseAction?.fadeOut(0.1);
     }
     if (action) {
@@ -907,7 +997,7 @@ export class Pups {
       action.setEffectiveTimeScale(action.getClip().duration > 0 ? Math.min(2.2, action.getClip().duration / duration) : 1);
       action.setEffectiveWeight(1).fadeIn(0.08).play();
     }
-    this.reaction = { name, remaining: duration };
+    this.reaction = { name, actionName: name, remaining: duration };
     this.reactionTime = 0;
   }
 
@@ -921,7 +1011,51 @@ export class Pups {
     action.clampWhenFinished = true;
     action.setEffectiveTimeScale(action.getClip().duration > 0 ? action.getClip().duration / duration : 1);
     action.setEffectiveWeight(1).fadeIn(0.06).play();
-    this.reaction = { name: 'blink', remaining: duration };
+    this.reaction = { name: 'blink', actionName: 'blink', remaining: duration };
+  }
+
+  /**
+   * Procedural life reactions (yawn, sleepy murmur, squint at lamp flicker).
+   * They compose with the idle/sleep base clip and never fire while asleep.
+   */
+  reactLife(kind: LifeReactionName): boolean {
+    if (this.asleep || this.baseName === 'sleep') return false;
+    const duration = LIFE_REACTION_DURATIONS[kind];
+    const base = this.baseAction;
+    if (this.reaction) {
+      this.actions.get(this.reaction.actionName ?? this.reaction.name)?.fadeOut(0.08);
+      if (this.reaction.actionName && this.baseName === 'idle' && base) {
+        base.reset().setLoop(LoopRepeat, Infinity).setEffectiveWeight(1).fadeIn(0.1).play();
+        this.baseAction = base;
+      }
+    }
+    let actionName: string | undefined;
+    if (kind === 'squint') {
+      const blink = this.actions.get('blink');
+      if (blink) {
+        base?.fadeOut(0.06);
+        blink.reset().setLoop(LoopOnce, 1);
+        blink.clampWhenFinished = true;
+        blink.setEffectiveTimeScale(blink.getClip().duration > 0 ? blink.getClip().duration / 0.62 : 1);
+        blink.setEffectiveWeight(1).fadeIn(0.06).play();
+        actionName = 'blink';
+      }
+    }
+    this.reaction = { name: kind, actionName, remaining: duration };
+    this.lifeReaction = { kind, t: 0, duration };
+    this.reactionTime = 0;
+    return true;
+  }
+
+  /** Movement input for carry sway (desktop, touch and XR locomotion). */
+  setCarryMovement(moving: boolean): void {
+    this.carryMoveTarget = this.carried && moving && !this.asleep ? 1 : 0;
+  }
+
+  /** Called on each audible footstep to add a tiny bounce to a carried doll. */
+  notifyStep(): void {
+    if (!this.carried || this.asleep) return;
+    this.stepBounceVel -= 0.11;
   }
 
   // ─────────────────────────── frame update ───────────────────────────
@@ -929,6 +1063,9 @@ export class Pups {
   update(dt: number): void {
     const step = Math.max(0, Math.min(dt, 0.1));
     this.time += step;
+    // Undo last frame's procedural bone edits so the mixer (or the fallback
+    // rest pose) starts from a clean skeleton before we compose new ones.
+    this.restoreProcedural();
 
     // 1. Base motion state.
     if (this.falling) {
@@ -956,11 +1093,76 @@ export class Pups {
       this.root.quaternion.slerp(this.desiredRootQuat, 1 - Math.exp(-step * 9));
     }
 
-    // 2. Head target smoothing.
+    // 2. Head target smoothing (manual pose and camera gaze stay separate).
     const hk = 1 - Math.exp(-step * 14);
     this.headEuler.x += (this.headEulerTarget.x - this.headEuler.x) * hk;
     this.headEuler.y += (this.headEulerTarget.y - this.headEuler.y) * hk;
     this.headEuler.z += (this.headEulerTarget.z - this.headEuler.z) * hk;
+
+    // 2b. Carried motion: smoothed walk drive, step bounce and gentle sway.
+    if (this.carried && !this.asleep) {
+      this.carryMove += (this.carryMoveTarget - this.carryMove) * (1 - Math.exp(-step * 6));
+      if (this.carryMove > 0.01) this.carryPhase += step * 7.6;
+    } else {
+      this.carryMove += (0 - this.carryMove) * (1 - Math.exp(-step * 8));
+      this.carryMoveTarget = 0;
+      if (this.carryMove < 0.002) this.carryMove = 0;
+    }
+    this.stepBounceVel += (-this.stepBounce * 140 - this.stepBounceVel * 17) * step;
+    this.stepBounce += this.stepBounceVel * step;
+    if (Math.abs(this.stepBounce) < 1e-5 && Math.abs(this.stepBounceVel) < 1e-4) {
+      this.stepBounce = 0;
+      this.stepBounceVel = 0;
+    }
+    computeCarrySway(this.carryPhase, this.carryMove, this.swayPose);
+
+    // 2c. Sparse procedural life reactions.
+    if (this.lifeReaction) {
+      this.lifeReaction.t += step;
+      if (this.lifeReaction.t >= this.lifeReaction.duration) this.lifeReaction = null;
+    }
+    const life = this.lifeReaction;
+    this.lifePose.yawn = life?.kind === 'yawn' ? reactionEnvelope(life.t, life.duration) : 0;
+    this.lifePose.murmur = life?.kind === 'murmur' ? reactionEnvelope(life.t, life.duration) : 0;
+    this.lifePose.squint = life?.kind === 'squint' ? reactionEnvelope(life.t, life.duration) : 0;
+
+    // 2d. Asleep breathing wave.
+    if (this.asleep) {
+      this.breathPhase += step * (Math.PI * 2 / 4.4);
+      this.breathing = 0.5 + 0.5 * Math.sin(this.breathPhase);
+    } else {
+      this.breathing = 0;
+      this.breathPhase = 0;
+    }
+
+    // 2e. Gaze toward the camera only while carried and awake.
+    if (this.carried && !this.asleep && this.camera) {
+      this.camera.getWorldPosition(this._v1);
+      this._v2.copy(this.root.position);
+      this._v2.y += 0.06;
+      this._v1.sub(this._v2);
+      this._q1.copy(this.root.quaternion).invert();
+      this._v1.applyQuaternion(this._q1);
+      computeGazeAngles(this._v1.x, this._v1.y, this._v1.z, this.headGazeTarget);
+      const scale = this.grab?.mode === 'head' ? 0.35 : 1;
+      this.headGazeTarget.x *= scale;
+      this.headGazeTarget.y *= scale;
+      this.headGazeTarget.z *= scale;
+    } else {
+      this.headGazeTarget.x = 0;
+      this.headGazeTarget.y = 0;
+      this.headGazeTarget.z = 0;
+    }
+    if (this.asleep) {
+      this.headGaze.x = 0;
+      this.headGaze.y = 0;
+      this.headGaze.z = 0;
+    } else {
+      const gk = 1 - Math.exp(-step * 3.6);
+      this.headGaze.x += (this.headGazeTarget.x - this.headGaze.x) * gk;
+      this.headGaze.y += (this.headGazeTarget.y - this.headGaze.y) * gk;
+      this.headGaze.z += (this.headGazeTarget.z - this.headGaze.z) * gk;
+    }
 
     // 3. Animation.
     if (this.mixer) {
@@ -970,13 +1172,16 @@ export class Pups {
       this.reaction.remaining -= step;
       this.reactionTime += step;
       if (this.reaction.remaining <= 0) {
-        const finished = this.actions.get(this.reaction.name);
+        const hadAction = this.reaction.actionName !== undefined;
+        const finished = this.actions.get(this.reaction.actionName ?? this.reaction.name);
         finished?.fadeOut(0.2);
         this.reaction = null;
-        const base = this.actions.get(this.baseName);
-        if (base) {
-          base.reset().setLoop(LoopRepeat, Infinity).setEffectiveWeight(1).fadeIn(0.2).play();
-          this.baseAction = base;
+        if (hadAction) {
+          const base = this.actions.get(this.baseName);
+          if (base) {
+            base.reset().setLoop(LoopRepeat, Infinity).setEffectiveWeight(1).fadeIn(0.2).play();
+            this.baseAction = base;
+          }
         }
       }
     } else if (this.baseName === 'idle' && !this.asleep) {
@@ -997,20 +1202,136 @@ export class Pups {
     this.root.updateMatrixWorld(true);
   }
 
+  private beginBoneEdit(bone: Object3D): void {
+    if (this.touchedBones.includes(bone)) return;
+    let saved = this.procState.get(bone);
+    if (!saved) {
+      saved = { quat: new Quaternion(), scale: new Vector3() };
+      this.procState.set(bone, saved);
+    }
+    saved.quat.copy(bone.quaternion);
+    saved.scale.copy(bone.scale);
+    this.touchedBones.push(bone);
+  }
+
+  private restoreProcedural(): void {
+    for (const bone of this.touchedBones) {
+      const saved = this.procState.get(bone);
+      if (!saved) continue;
+      bone.quaternion.copy(saved.quat);
+      bone.scale.copy(saved.scale);
+    }
+    this.touchedBones.length = 0;
+  }
+
   private applyPoseOverrides(): void {
-    // Head tilt.
-    if (this.rig && (Math.abs(this.headEuler.x) > 1e-4 || Math.abs(this.headEuler.y) > 1e-4 || Math.abs(this.headEuler.z) > 1e-4)) {
-      const head = this.bones.get('head');
-      if (head) {
-        this._q1.setFromEuler(this._e1.set(this.headEuler.x, this.headEuler.y, this.headEuler.z, 'XYZ'));
+    // Head tilt: manual pose + camera gaze + small life-reaction accents.
+    const head = this.bones.get('head');
+    if (this.rig && head) {
+      const yawn = this.lifePose.yawn;
+      const murmur = this.lifePose.murmur;
+      const squint = this.lifePose.squint;
+      const hx = clamp(this.headEuler.x + this.headGaze.x - 0.22 * yawn - 0.05 * murmur - 0.06 * squint, -0.72, 0.72);
+      const hy = clamp(this.headEuler.y + this.headGaze.y, -0.7, 0.7);
+      const hz = clamp(
+        this.headEuler.z +
+          this.headGaze.z +
+          (murmur > 1e-4 ? Math.sin(this.reactionTime * 8) * 0.045 * murmur : 0) +
+          0.03 * squint +
+          0.02 * yawn,
+        -0.55,
+        0.55,
+      );
+      if (Math.abs(hx) > 1e-4 || Math.abs(hy) > 1e-4 || Math.abs(hz) > 1e-4) {
+        this.beginBoneEdit(head);
+        this._q1.setFromEuler(this._e1.set(hx, hy, hz, 'XYZ'));
         head.quaternion.multiply(this._q1);
       }
     }
-    // Two-bone IK for bent limbs.
+    this.applyCarrySway();
+    this.applyLifePose();
+    this.applySleepBreathing();
+    // Two-bone IK for bent limbs (runs last so bent poses are preserved).
     for (const chain of this.limbs.values()) {
       if (chain.ikTargetLocal) this.applyLimbIK(chain);
     }
     if (this.rig) this.rig.updateMatrixWorld(true);
+  }
+
+  private applyCarrySway(): void {
+    const rig = this.rig;
+    if (!rig) return;
+    rig.position.copy(this.rigBasePos);
+    rig.rotation.set(0, 0, 0);
+    if (this.carryMove <= 0.002) return;
+    // Whole-body bounce is skipped while a limb is IK-bent so its root-local
+    // target stays exact; individual free limbs still sway gently.
+    let anyIk = false;
+    for (const chain of this.limbs.values()) {
+      if (chain.ikTargetLocal) {
+        anyIk = true;
+        break;
+      }
+    }
+    if (!anyIk) {
+      rig.position.y = this.rigBasePos.y + this.swayPose.bounce + this.stepBounce;
+      rig.position.x = this.rigBasePos.x + Math.sin(this.carryPhase) * 0.0025 * this.carryMove;
+      rig.rotation.z = this.swayPose.torso * 0.5;
+      rig.rotation.x = Math.sin(this.carryPhase * 2) * 0.004 * this.carryMove;
+    }
+    this.applyLimbSway('armL', 'upper_arm.L', this.swayPose.armL);
+    this.applyLimbSway('armR', 'upper_arm.R', this.swayPose.armR);
+    this.applyLimbSway('legL', 'thigh.L', this.swayPose.legL);
+    this.applyLimbSway('legR', 'thigh.R', this.swayPose.legR);
+  }
+
+  private applyLimbSway(limb: LimbId, boneName: string, angle: number): void {
+    if (Math.abs(angle) < 1e-4) return;
+    const chain = this.limbs.get(limb);
+    if (chain?.ikTargetLocal) return;
+    const bone = this.bones.get(boneName);
+    if (!bone) return;
+    this.beginBoneEdit(bone);
+    this._q1.setFromEuler(this._e1.set(angle, 0, angle * 0.22, 'XYZ'));
+    bone.quaternion.multiply(this._q1);
+  }
+
+  private applyLifePose(): void {
+    const yawn = this.lifePose.yawn;
+    const murmur = this.lifePose.murmur;
+    const squint = this.lifePose.squint;
+    if (yawn > 1e-4) {
+      this.applyLimbSway('armL', 'upper_arm.L', -0.13 * yawn);
+      this.applyLimbSway('armR', 'upper_arm.R', -0.13 * yawn);
+      const chest = this.bones.get('chest');
+      if (chest) {
+        this.beginBoneEdit(chest);
+        chest.scale.multiplyScalar(1 + 0.024 * yawn);
+      }
+    }
+    if (murmur > 1e-4 || squint > 1e-4) {
+      const chest = this.bones.get('chest');
+      if (chest) {
+        this.beginBoneEdit(chest);
+        chest.scale.multiplyScalar(1 + 0.008 * (murmur + squint));
+      }
+    }
+  }
+
+  private applySleepBreathing(): void {
+    if (!this.asleep) return;
+    const wave = this.breathing;
+    const chest = this.bones.get('chest');
+    if (chest) {
+      this.beginBoneEdit(chest);
+      chest.scale.multiplyScalar(1 + 0.028 * wave);
+    }
+    const spine = this.bones.get('spine_02');
+    if (spine) {
+      this.beginBoneEdit(spine);
+      this._q1.setFromEuler(this._e1.set(0.016 * wave, 0, 0, 'XYZ'));
+      spine.quaternion.multiply(this._q1);
+    }
   }
 
   private applyLimbIK(chain: LimbChain): void {
@@ -1106,7 +1427,34 @@ export class Pups {
       limbs,
       baseClip: this.baseName,
       reaction: this.reaction?.name ?? null,
+      gaze: [this.headGaze.x, this.headGaze.y, this.headGaze.z],
+      gazeTarget: [this.headGazeTarget.x, this.headGazeTarget.y, this.headGazeTarget.z],
+      sway: {
+        amount: this.carryMove,
+        phase: this.carryPhase,
+        bounce: this.swayPose.bounce + this.stepBounce,
+        step: this.stepBounce,
+      },
+      breathing: this.breathing,
+      lifePose: { ...this.lifePose },
     };
+  }
+
+  /** Place the doll asleep in the cradle (deterministic tests / photo setups). */
+  debugSleepInCradle(): void {
+    this.restoreProcedural();
+    this.grab = null;
+    this.bodyCarry = null;
+    this.carried = false;
+    this.falling = false;
+    this.inCradle = true;
+    this.root.position.copy(CRADLE_POSITION);
+    this.desiredRootPos.copy(CRADLE_POSITION);
+    this.root.quaternion.identity();
+    this.desiredRootQuat.identity();
+    this.root.updateMatrixWorld(true);
+    this.setAsleep(true);
+    this.updateAnchorPositions();
   }
 
   /** Force pose values for deterministic tests and photo mode. */
