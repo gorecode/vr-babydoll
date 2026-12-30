@@ -239,6 +239,25 @@ def tube_mesh(points, radii, mat=None, sides=16, name="Tube", caps=True):
     return new_mesh_obj(name, verts, faces, mat)
 
 
+def add_limb_folds(o, center, axis, radius, lines):
+    """Subtle transverse crease folds around a limb joint (in place)."""
+    axis = axis.normalized()
+    me = o.data
+    for v in me.vertices:
+        rel = v.co - center
+        along = rel.dot(axis)
+        radial = rel - axis * along
+        rd = radial.length
+        if rd < 1e-5 or rd > radius * 1.35:
+            continue
+        disp = 0.0
+        for off, sigma, depth in lines:
+            disp += depth * gauss(along - off, sigma)
+        if disp > 0.0:
+            v.co = v.co - radial.normalized() * disp
+    me.update()
+
+
 def add_cloth_folds(o, amp=0.0012, scale=32.0, seed_off=0.0):
     me = o.data
     me.update()
@@ -271,7 +290,7 @@ mat_applique = mat_simple("Pups_Applique_Mat", (0.90, 0.62, 0.18), 0.82)
 mat_nail = mat_simple("Pups_Nail_Mat", (0.77, 0.51, 0.48), 0.30)
 mat_lip = mat_simple("Pups_Lips_Mat", (0.72, 0.24, 0.25), 0.30)
 mat_mline = mat_simple("Pups_MouthLine_Mat", (0.22, 0.065, 0.07), 0.45)
-mat_hair = mat_simple("Pups_Hair_Mat", (0.050, 0.030, 0.018), 0.46)
+mat_hair = mat_simple("Pups_Hair_Mat", (0.048, 0.029, 0.018), 0.52)
 mat_brow = mat_simple("Pups_Brow_Mat", (0.31, 0.195, 0.13), 0.64)
 mat_lash = mat_simple("Pups_Lash_Mat", (0.030, 0.020, 0.013), 0.45)
 mat_eye = bpy.data.materials.new("Pups_Eye_Mat")
@@ -340,7 +359,7 @@ for v in head.data.vertices:
         for ex in (0.0228, -0.0228):
             d = math.hypot((co.x - ex) / 1.15, (co.y - 0.199) / 0.88)
             if d < 0.028:
-                co.z -= 0.0017 * gauss(d, 0.0115)
+                co.z -= 0.0014 * gauss(d, 0.0122)
 head.data.update()
 
 bvh = BVHTree.FromPolygons([v.co.copy() for v in head.data.vertices], [tuple(p.vertices) for p in head.data.polygons])
@@ -361,10 +380,10 @@ PROTRUDE = 0.0014
 LID_R = R_EYE + 0.00018
 LID_THICK = 0.00018
 CAV_R = LID_R + LID_THICK - 0.00004
-PHIMAX = 0.87
-TH_C = -0.018
-HALFOPEN = 0.47
-HALFOPEN_LO = 0.41
+PHIMAX = 0.89
+TH_C = -0.020
+HALFOPEN = 0.50
+HALFOPEN_LO = 0.365
 
 eyeL = Vector((0.0228, 0.199, 0.0))
 eyeR = Vector((-0.0228, 0.199, 0.0))
@@ -474,8 +493,8 @@ def lid_patch(name, ec, upper=True):
             faces.append((a, b, c, d) if upper else (a, d, c, b))
     o = new_mesh_obj(name, verts, faces, mat_skin_base)
     sol = o.modifiers.new("Sol", "SOLIDIFY")
-    sol.thickness = LID_THICK
-    sol.offset = 1.0
+    sol.thickness = LID_THICK if upper else LID_THICK * 0.72
+    sol.offset = 1.0 if upper else 0.6
     apply_mod(o, sol)
     select_only(o)
     bpy.ops.object.shade_smooth()
@@ -591,7 +610,7 @@ for i in range(19):
 mouth_line = tube_mesh(pts, rad, mat_mline, sides=4, name="MouthLine")
 
 # hair (sparse dark baby fuzz on crown/back + soft hairline wisps)
-def make_hair(n=900):
+def make_hair(n=1020):
     verts = []
     faces = []
 
@@ -654,16 +673,20 @@ def make_hair(n=900):
         if radial.length < 1e-4:
             radial = Vector((1, 0, 0))
         radial.normalize()
-        swirl = Vector((-radial.y, radial.x, 0.0)) * random.uniform(0.20, 0.80)
+        # soft locks: neighbouring strands share a slowly varying sweep
+        lock = 0.5 * math.sin(root.x * 115.0 + root.y * 62.0) + 0.5 * math.sin(root.x * 47.0 - root.y * 91.0 + 1.2)
+        swirl = Vector((-radial.y, radial.x, 0.0)) * (random.uniform(0.18, 0.62) + 0.12 * lock)
         tang = radial + swirl
         # tiny natural chaos in direction
-        tang += Vector((random.uniform(-0.25, 0.25), random.uniform(-0.2, 0.2), 0.0))
+        tang += Vector((random.uniform(-0.22, 0.22), random.uniform(-0.18, 0.18), 0.0))
         tang -= nrm * tang.dot(nrm)
         if tang.length < 1e-4:
             tang = Vector((1, 0, 0))
         tang.normalize()
-        L = random.uniform(0.010, 0.016) + 0.006 * smoothstep(0.238, 0.266, root.y)
-        curl_side = Vector((-tang.y, tang.x, 0.0)) * random.uniform(-1, 1) * 0.0038
+        edge_len = smoothstep(y_min + 0.001, y_min + 0.020, root.y)
+        L = (random.uniform(0.0085, 0.0145) * (0.72 + 0.28 * edge_len)) + 0.0065 * smoothstep(0.238, 0.266, root.y)
+        curl_amp = random.uniform(-1, 1) * 0.0034
+        curl_side = Vector((-tang.y, tang.x, 0.0)) * curl_amp
         p0 = root - nrm * 0.0007
         pts = [p0]
         cur = root.copy()
@@ -677,7 +700,7 @@ def make_hair(n=900):
                 break
             loc, n2, _, _ = near
             n2 = n2.normalized()
-            lift = 0.00016 + 0.0018 * (frac ** 1.35) + random.uniform(0.0, 0.0003)
+            lift = 0.00010 + 0.00135 * (frac ** 1.35) + random.uniform(0.0, 0.0002)
             p = loc + n2 * lift + curl_side * (0.45 * frac)
             pts.append(p)
             cur = loc.copy()
@@ -686,11 +709,11 @@ def make_hair(n=900):
                 tcur = Vector((1, 0, 0))
             tcur.normalize()
         if len(pts) >= 3:
-            add_strand(pts, random.uniform(0.00030, 0.00046))
+            add_strand(pts, random.uniform(0.00026, 0.00040))
             made += 1
 
     # soft vellus baby fuzz along hairline / temples
-    fuzz = 110
+    fuzz = 140
     made = 0
     tries = 0
     while made < fuzz and tries < fuzz * 20:
@@ -719,12 +742,12 @@ def make_hair(n=900):
         if near[0] is None:
             continue
         p2 = near[0] + near[1].normalized() * random.uniform(0.0008, 0.0015)
-        add_strand([p0, p1, p2], random.uniform(0.00014, 0.00022))
+        add_strand([p0, p1, p2], random.uniform(0.00011, 0.00018))
         made += 1
     return new_mesh_obj("Hair", verts, faces, mat_hair)
 
 
-hair_obj = make_hair(900)
+hair_obj = make_hair(1020)
 
 # transform whole head group: slightly bigger (baby proportions) and closer to torso
 HEAD_PIVOT = Vector((0, 0.205, 0.080))
@@ -764,6 +787,18 @@ def build_arm(sx):
     voxel_remesh_obj(arm_tube, 0.0034, 2)
     arm_tube.data.materials.clear()
     arm_tube.data.materials.append(mat_skin_base)
+    # subtle elbow fold and wrist crease rings
+    arm_axis = ((E - S).normalized() + (W - E).normalized()).normalized()
+    add_limb_folds(arm_tube, E, arm_axis, 0.0225, (
+        (-0.0044, 0.0022, 0.00064),
+        (-0.0004, 0.0024, 0.00094),
+        (0.0040, 0.0022, 0.00066),
+    ))
+    forearm_ax = (W - E).normalized()
+    add_limb_folds(arm_tube, W - forearm_ax * 0.011, forearm_ax, 0.0165, (
+        (-0.0024, 0.0016, 0.00050),
+        (0.0024, 0.0016, 0.00050),
+    ))
     f = Vector((sx * 0.70, -0.71, -0.04)).normalized()
     n = Vector((0, 0, 1))
     n = (n - f * n.dot(f)).normalized()
@@ -859,6 +894,17 @@ def build_leg(sx):
     voxel_remesh_obj(leg, 0.0036, 2)
     leg.data.materials.clear()
     leg.data.materials.append(mat_skin_base)
+    # subtle knee and ankle crease rings
+    leg_ax = (A - Hp).normalized()
+    add_limb_folds(leg, K, leg_ax, 0.0320, (
+        (-0.0048, 0.0024, 0.00068),
+        (-0.0004, 0.0026, 0.00100),
+        (0.0044, 0.0024, 0.00070),
+    ))
+    add_limb_folds(leg, A - leg_ax * 0.013, leg_ax, 0.0240, (
+        (-0.0026, 0.0018, 0.00052),
+        (0.0026, 0.0018, 0.00052),
+    ))
     # foot frame
     f = Vector((sx * 0.20, -0.98, 0.0)).normalized()
     n = Vector((0, 0, 1))
@@ -1232,30 +1278,34 @@ def generate_eye_texture():
     v = 0.5 - (yy + 0.5) / S
     r = np.sqrt(u * u + v * v)
     ang = np.arctan2(v, u)
-    sclera = np.array([0.89, 0.865, 0.825], np.float32)
+    sclera = np.array([0.94, 0.912, 0.882], np.float32)
     col = np.zeros((S, S, 3), np.float32)
     col[:] = sclera
-    edge = np.clip((r - 0.26) / 0.22, 0, 1)
-    col -= edge[..., None] * np.array([0.04, 0.045, 0.05], np.float32)
+    edge = np.clip((r - 0.29) / 0.20, 0, 1)
+    col -= edge[..., None] * np.array([0.050, 0.055, 0.060], np.float32)
     # faint warm veins toward outer sclera
     vein = np.clip(np.sin(ang * 11 + 2.0 * np.sin(r * 22)) * 0.5 + 0.5, 0, 1) ** 10 * np.clip((r - 0.34) / 0.10, 0, 1)
-    col -= vein[..., None] * np.array([0.05, 0.11, 0.10], np.float32)
-    R_IRIS, R_PUPIL = 0.242, 0.092
+    col -= vein[..., None] * np.array([0.045, 0.10, 0.09], np.float32)
+    R_IRIS, R_PUPIL = 0.246, 0.090
     t = np.clip(r / R_IRIS, 0, 1)
-    c_outer = np.array([0.115, 0.050, 0.024], np.float32)
-    c_mid = np.array([0.40, 0.205, 0.080], np.float32)
-    c_inner = np.array([0.66, 0.36, 0.14], np.float32)
+    c_outer = np.array([0.13, 0.055, 0.026], np.float32)
+    c_mid = np.array([0.50, 0.26, 0.095], np.float32)
+    c_inner = np.array([0.83, 0.47, 0.17], np.float32)
     g = np.zeros((S, S, 3), np.float32)
     for i in range(3):
         g[..., i] = np.where(t < 0.55, c_inner[i] + (c_mid[i] - c_inner[i]) * (t / 0.55), c_mid[i] + (c_outer[i] - c_mid[i]) * ((t - 0.55) / 0.45))
     fib = 0.5 + 0.5 * np.sin(ang * 52 + 3.0 * np.sin(ang * 7 + r * 30)) * np.sin(ang * 26 + 1.3)
-    fib = (fib - 0.5) * 0.20
-    g += fib[..., None] * np.array([0.85, 0.58, 0.26], np.float32)
+    fib = (fib - 0.5) * 0.26
+    g += fib[..., None] * np.array([0.88, 0.60, 0.27], np.float32)
     # collarette ring around pupil
-    coll = np.exp(-((t - 0.36) / 0.07) ** 2) * 0.16
-    g += coll[..., None] * np.array([0.9, 0.55, 0.22], np.float32)
+    coll = np.exp(-((t - 0.36) / 0.07) ** 2) * 0.20
+    g += coll[..., None] * np.array([0.95, 0.60, 0.24], np.float32)
+    # soft dark ring just outside the pupil adds depth
+    g *= (1.0 - 0.24 * np.exp(-((t - 0.14) / 0.05) ** 2))[..., None]
+    # gentle lower-iris glow (light scattering in the reborn eye)
+    g *= (1.0 + 0.10 * np.clip(v / R_IRIS, -1.0, 1.0))[..., None]
     limb = np.clip((t - 0.82) / 0.18, 0, 1)
-    g *= (1.0 - 0.62 * limb)[..., None]
+    g *= (1.0 - 0.66 * limb)[..., None]
     mask = np.clip((R_IRIS - r) / 0.006, 0, 1)[..., None]
     col = col * (1 - mask) + g * mask
     pmask = np.clip((R_PUPIL - r) / 0.004, 0, 1)[..., None]
@@ -1265,8 +1315,8 @@ def generate_eye_texture():
         d2 = (u - cx) ** 2 + (v - cy) ** 2
         return np.exp(-d2 / (2 * sig * sig)) * amp
 
-    hl = np.clip(spot(-0.058, 0.034, 0.017, 0.88) + spot(0.048, -0.058, 0.010, 0.40), 0, 1)[..., None]
-    col = col * (1 - hl) + np.array([1.0, 0.98, 0.95], np.float32) * hl
+    hl = np.clip(spot(-0.062, 0.038, 0.022, 0.96) + spot(0.054, -0.058, 0.012, 0.52) + spot(-0.098, 0.060, 0.007, 0.32), 0, 1)[..., None]
+    col = col * (1 - hl) + np.array([1.0, 0.985, 0.96], np.float32) * hl
     arr = (np.clip(col, 0, 1) * 255).astype(np.uint8)
     path = os.path.join(tempfile.gettempdir(), "pups_eye_tex.png")
     write_png_rgb(path, arr)
@@ -1415,18 +1465,22 @@ def paint_skin_vertex_colors(body):
         for sx in (1, -1):
             ai = arm_info[sx]
             li = leg_info[sx]
-            for pt, ax, rad, amp in (
-                (ai["W"], (ai["W"] - ai["E"]).normalized(), 0.020, 0.42),
-                (ai["E"], (ai["W"] - ai["E"]).normalized(), 0.026, 0.26),
-                (li["A"], (li["A"] - li["K"]).normalized(), 0.020, 0.38),
-                (li["K"], (li["A"] - li["K"]).normalized(), 0.026, 0.20),
+            arm_elbow_ax = ((ai["E"] - ai["S"]).normalized() + (ai["W"] - ai["E"]).normalized()).normalized()
+            for pt, ax, rad, amp, folds in (
+                (ai["W"], (ai["W"] - ai["E"]).normalized(), 0.020, 0.40, ((-0.0026, 0.70), (0.0, 1.0), (0.0026, 0.70))),
+                (ai["E"], arm_elbow_ax, 0.028, 0.36, ((-0.0044, 0.65), (-0.0004, 1.0), (0.0040, 0.60))),
+                (li["A"], (li["A"] - li["K"]).normalized(), 0.022, 0.36, ((-0.0028, 0.70), (0.0, 1.0), (0.0028, 0.70))),
+                (li["K"], (li["A"] - li["Hp"]).normalized(), 0.030, 0.34, ((-0.0048, 0.65), (-0.0004, 1.0), (0.0044, 0.60))),
             ):
                 q = p - pt
                 s = q.dot(ax)
-                if abs(s) < 0.012:
+                if abs(s) < 0.014:
                     qr = q - ax * s
                     if qr.length < rad:
-                        k = amp * gauss(s, 0.0028) * gauss(qr.length, rad * 0.85)
+                        fold = 0.0
+                        for off, w in folds:
+                            fold = max(fold, w * gauss(s - off, 0.0022))
+                        k = amp * fold * gauss(qr.length, rad * 0.82)
                         if k > 0.01:
                             c = c.lerp(crease_c, k)
         c = c.lerp(blush_c, min(0.75, m_blush))

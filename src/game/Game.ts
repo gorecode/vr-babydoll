@@ -49,6 +49,11 @@ import {
 
 type Phase = 'loading' | 'title' | 'playing';
 
+const PHOTO_FOV_DEFAULT = 64;
+const PHOTO_FOV_MIN = 26;
+const PHOTO_FOV_MAX = 72;
+const PHOTO_ZOOM_STEP = 0.035;
+
 interface GrabSession {
   anchorId: string;
   mode: 'body' | 'head' | 'limb';
@@ -176,6 +181,11 @@ export class Game {
   private vrChecked = false;
   private xrStartFromTitle = false;
   private photoMode = false;
+  private photoFov = PHOTO_FOV_DEFAULT;
+  private photoHandsVisible = false;
+  private photoSaveCount = 0;
+  private lastPhotoFilename = '';
+  private pendingPhotoSave = false;
 
   // player / desktop camera
   private playerPos = new Vector3(SPAWN.x, 0, SPAWN.z);
@@ -408,6 +418,8 @@ export class Game {
       onEndingStay: () => this.stayAfterEnding(),
       onHandModeToggle: () => this.toggleHandMode(),
       onPhotoToggle: () => this.togglePhotoMode(),
+      onPhotoHandsToggle: () => this.togglePhotoHands(),
+      onPhotoSave: () => this.requestPhotoSave(),
     });
     this.hud.setHandMode(this.handMode);
 
@@ -496,6 +508,7 @@ export class Game {
       if (e.button === 2) this.endMouseLook();
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     canvas.addEventListener('pointerleave', () => {
       if (!this.grab && !this.looking) {
         this.pointerInside = false;
@@ -799,10 +812,14 @@ export class Game {
     this.playerPos.set(SPAWN.x, 0, SPAWN.z);
     this.yaw = SPAWN.yaw;
     this.pitch = SPAWN.pitch;
+    this.photoFov = PHOTO_FOV_DEFAULT;
+    this.photoHandsVisible = false;
+    this.pendingPhotoSave = false;
+    this.hud.setPhotoHandsVisible(false);
     this.playerRig.position.set(this.playerPos.x, 0, this.playerPos.z);
     this.camera.position.set(0, SPAWN.eyeHeight, 0);
     this.camera.quaternion.setFromEuler(this._e1.set(this.pitch, this.yaw, 0, 'YXZ'));
-    this.camera.fov = 64;
+    this.camera.fov = PHOTO_FOV_DEFAULT;
     this.camera.updateProjectionMatrix();
     this.prevGesturePoint.set(0, 0, 0);
     if (this.basement.loaded) {
@@ -1085,6 +1102,13 @@ export class Game {
   private setPhotoMode(active: boolean): void {
     if (this.photoMode === active) return;
     this.photoMode = active;
+    this.photoFov = PHOTO_FOV_DEFAULT;
+    this.photoHandsVisible = false;
+    this.pendingPhotoSave = false;
+    if (!this.xrActive) {
+      this.camera.fov = PHOTO_FOV_DEFAULT;
+      this.camera.updateProjectionMatrix();
+    }
     if (active) {
       this.hoverAnchor = null;
       this.hoverNote = null;
@@ -1095,7 +1119,64 @@ export class Game {
       this.hud.setPointerVisible(false);
       this.hud.setHoverLabel(null);
     }
+    this.hud.setPhotoHandsVisible(false);
     this.hud.setPhotoMode(active);
+  }
+
+  private onWheel(e: WheelEvent): void {
+    if (!this.photoMode || this.phase !== 'playing' || this.xrActive) return;
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    this.setPhotoFov(this.photoFov + e.deltaY * unit * PHOTO_ZOOM_STEP);
+  }
+
+  private setPhotoFov(fov: number): void {
+    const next = MathUtils.clamp(fov, PHOTO_FOV_MIN, PHOTO_FOV_MAX);
+    if (Math.abs(next - this.photoFov) < 1e-4) return;
+    this.photoFov = next;
+    this.camera.fov = next;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private togglePhotoHands(): void {
+    if (!this.photoMode) return;
+    this.photoHandsVisible = !this.photoHandsVisible;
+    this.hud.setPhotoHandsVisible(this.photoHandsVisible);
+    if (!this.photoHandsVisible) {
+      for (const rig of this.handRigs) rig.root.visible = false;
+    }
+  }
+
+  private requestPhotoSave(): void {
+    if (!this.photoMode || this.phase !== 'playing') return;
+    this.pendingPhotoSave = true;
+  }
+
+  /** Called right after the photo-mode frame was rendered into the canvas. */
+  private savePhotoFrame(): void {
+    const canvas = this.renderer.domElement;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const filename = `pups-photo-${stamp}.png`;
+    const finish = (blob: Blob | null): void => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1200);
+      this.photoSaveCount += 1;
+      this.lastPhotoFilename = filename;
+      this.hud.flashPhotoSaved();
+    };
+    try {
+      canvas.toBlob((blob) => finish(blob), 'image/png');
+    } catch {
+      // canvas capture is best-effort
+    }
   }
 
   private updatePointerFromClient(clientX: number, clientY: number): void {
@@ -1453,7 +1534,16 @@ export class Game {
       return;
     }
     this.keys.add(code);
-    if (this.photoMode) return;
+    if (this.photoMode) {
+      if (code === 'KeyH') {
+        e.preventDefault();
+        this.togglePhotoHands();
+      } else if (code === 'KeyF') {
+        e.preventDefault();
+        this.requestPhotoSave();
+      }
+      return;
+    }
     switch (code) {
       case 'KeyE':
         this.handleInteract();
@@ -1770,12 +1860,19 @@ export class Game {
 
     this.updatePlayer(dt);
     if (this.photoMode) {
-      for (const rig of rigs) rig.root.visible = false;
       this.hud.setPointerVisible(false);
       this.hud.setHoverLabel(null);
       this.hoverAnchor = null;
       this.hoverNote = null;
       this.hasHover = false;
+      if (this.photoHandsVisible) {
+        this.updateCameraBasis();
+        for (const rig of rigs) rig.root.visible = true;
+        this._gesturePoint.set(0, 0, 0);
+        this.updateDesktopHands(dt, null, null, this._gesturePoint);
+      } else {
+        for (const rig of rigs) rig.root.visible = false;
+      }
       return;
     }
     this.updateCameraBasis();
@@ -2336,6 +2433,10 @@ export class Game {
       this.renderer.render(this.scene, this.camera);
     } else {
       this.composer.render();
+    }
+    if (this.pendingPhotoSave) {
+      this.pendingPhotoSave = false;
+      this.savePhotoFrame();
     }
     this.samplePerf(rawDt);
   }
@@ -2902,6 +3003,7 @@ export class Game {
   // ─────────────────────────── debug API ───────────────────────────
 
   private projectWorld(v: Vector3): { x: number; y: number; visible: boolean } {
+    this.camera.updateMatrixWorld(true);
     const p = v.clone().project(this.camera);
     return {
       x: (p.x * 0.5 + 0.5) * window.innerWidth,
@@ -2916,6 +3018,12 @@ export class Game {
         phase: this.phase,
         canVR: this.canVR,
         photoMode: this.photoMode,
+        photo: {
+          fov: this.photoFov,
+          handsVisible: this.photoHandsVisible,
+          saveCount: this.photoSaveCount,
+          lastFilename: this.lastPhotoFilename,
+        },
         quality: this.quality,
         muted: this.muted,
         elapsedRun: this.elapsedRun,
@@ -2963,7 +3071,11 @@ export class Game {
         this.playerPos.set(r.x, 0, r.z);
         this.yaw = yaw;
         this.pitch = pitch;
-        if (this.phase === 'playing' && !this.xrActive) this.updatePlayer(0);
+        if (this.phase === 'playing' && !this.xrActive) {
+          this.updatePlayer(0);
+          this.playerRig.updateMatrixWorld(true);
+          this.camera.updateMatrixWorld(true);
+        }
         if (this.grab) {
           const newCam = this.cameraWorldPos(new Vector3());
           this.grab.lastTarget.add(newCam.sub(oldCam));
@@ -2975,6 +3087,11 @@ export class Game {
         const dy = y - SPAWN.eyeHeight;
         this.yaw = Math.atan2(-dx, -dz);
         this.pitch = MathUtils.clamp(Math.atan2(dy, Math.hypot(dx, dz)), -1.15, 0.62);
+        if (this.phase === 'playing' && !this.xrActive) {
+          this.updatePlayer(0);
+          this.playerRig.updateMatrixWorld(true);
+          this.camera.updateMatrixWorld(true);
+        }
       },
       start: () => this.handleStart(),
       restart: () => this.restartRun(),

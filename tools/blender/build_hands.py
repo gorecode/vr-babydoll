@@ -118,49 +118,69 @@ mott = fbm(S, S, 101, (90, 34, 12, 4), (0.35, 0.28, 0.22, 0.15))
 fine = fbm(S, S, 211, (10, 4, 1.5), (0.35, 0.40, 0.25))
 pores = fbm(S, S, 307, (1.1, 0.55), (0.55, 0.45))
 veins = np.clip((fbm(S, S, 409, (60, 24, 9), (0.45, 0.35, 0.20)) - 0.56) * 3.2, 0, 1)
-base = np.array([0.675, 0.475, 0.375], np.float32)
+rng = np.random.default_rng(77)
+# warm natural adult skin tone (deeper and less pale than the first pass)
+base = np.array([0.665, 0.455, 0.345], np.float32)
 col = np.empty((S, S, 3), np.float32)
 col[:] = base
-col += (mott[..., None] - 0.5) * np.array([0.10, 0.078, 0.068], np.float32)
-col += (fine[..., None] - 0.5) * np.array([0.038, 0.034, 0.032], np.float32)
-col += (pores[..., None] - 0.5) * np.array([0.026, 0.024, 0.022], np.float32)
-# warm redness in shallow creases / cooler veins
-warm = np.clip((fbm(S, S, 513, (38, 14, 5), (0.5, 0.3, 0.2)) - 0.62) * 2.4, 0, 1)
-col += warm[..., None] * np.array([0.055, -0.012, -0.02], np.float32)
-col -= veins[..., None] * np.array([0.015, 0.020, 0.012], np.float32)
+warm = np.clip((fbm(S, S, 513, (38, 14, 5), (0.5, 0.3, 0.2)) - 0.48) * 2.2, 0, 1)
+blotch = np.clip((fbm(S, S, 613, (22, 9, 3), (0.45, 0.35, 0.2)) - 0.58) * 5.0, 0, 1)
+col += (mott[..., None] - 0.5) * np.array([0.085, 0.060, 0.048], np.float32)
+col += (fine[..., None] - 0.5) * np.array([0.032, 0.026, 0.023], np.float32)
+col += (pores[..., None] - 0.5) * np.array([0.022, 0.019, 0.017], np.float32)
+# warm redness in shallow creases / knuckles, cooler veins
+col += warm[..., None] * np.array([0.038, 0.012, 0.002], np.float32)
+col += blotch[..., None] * np.array([0.022, 0.000, -0.006], np.float32)
+col -= veins[..., None] * np.array([0.014, 0.018, 0.010], np.float32)
+
+# crease strokes: knuckle and finger folds (normal + albedo + roughness)
+crease = np.zeros((S, S), np.float32)
+for k in range(170):
+    x0 = rng.uniform(0, S); y0 = rng.uniform(0, S)
+    ang = rng.uniform(0, math.pi)
+    ln = rng.uniform(14, 56)
+    curve = rng.uniform(-5, 5)
+    xs = x0 + np.cos(ang) * np.linspace(-ln / 2, ln / 2, 36)
+    ys = y0 + np.sin(ang) * np.linspace(-ln / 2, ln / 2, 36) + np.sin(np.linspace(0, math.pi, 36)) * curve
+    depth = rng.uniform(0.45, 0.95)
+    for x, y in zip(xs, ys):
+        ix, iy = int(x) % S, int(y) % S
+        crease[iy, ix] = max(crease[iy, ix], depth)
+for k in range(60):
+    cx = rng.uniform(0, S); cy = rng.uniform(0, S)
+    ang = rng.uniform(0, math.pi)
+    ln = rng.uniform(8, 22)
+    depth = rng.uniform(0.35, 0.7)
+    for j in range(20):
+        t = j / 19.0 - 0.5
+        x = cx + math.cos(ang) * ln * t
+        y = cy + math.sin(ang) * ln * t + math.sin(t * math.pi) * rng.uniform(-1.5, 1.5)
+        ix, iy = int(x) % S, int(y) % S
+        crease[iy, ix] = max(crease[iy, ix], depth)
+crease = np.array(Image.fromarray((crease * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.85)), np.float32) / 255.0
+# deepen albedo in creases, slightly warmer
+col *= (1.0 - crease * 0.15)[..., None]
+col += crease[..., None] * np.array([0.015, 0.005, 0.000], np.float32)
 # sparse freckles / moles
-rng = np.random.default_rng(77)
-for _ in range(46):
+for _ in range(42):
     cx = int(rng.uniform(0, S)); cy = int(rng.uniform(0, S))
     r = rng.uniform(0.7, 2.1)
     d2 = (xx - cx) ** 2 + (yy - cy) ** 2
-    m = np.exp(-d2 / (2 * r * r)) * rng.uniform(0.10, 0.24)
-    col -= m[..., None] * np.array([0.16, 0.22, 0.20], np.float32)
+    m = np.exp(-d2 / (2 * r * r)) * rng.uniform(0.08, 0.20)
+    col -= m[..., None] * np.array([0.14, 0.19, 0.17], np.float32)
 save_png(col, "skin_albedo.png")
 
-# normal: pores + micro wrinkles
+# normal: pores + micro wrinkles + crease strokes
 hbud = pores * 0.55 + fine * 0.45
-# short crease strokes
-crease = np.zeros((S, S), np.float32)
-for k in range(90):
-    x0 = rng.uniform(0, S); y0 = rng.uniform(0, S)
-    ang = rng.uniform(0, math.pi)
-    ln = rng.uniform(18, 70)
-    xs = x0 + np.cos(ang) * np.linspace(-ln / 2, ln / 2, 40)
-    ys = y0 + np.sin(ang) * np.linspace(-ln / 2, ln / 2, 40) + np.sin(np.linspace(0, math.pi, 40)) * rng.uniform(-4, 4)
-    for x, y in zip(xs, ys):
-        ix, iy = int(x) % S, int(y) % S
-        crease[iy, ix] = max(crease[iy, ix], 0.55)
-crease = np.array(Image.fromarray((crease * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.7)), np.float32) / 255.0
-hgt = hbud * 0.35 - crease * 0.16
-nrm = normal_from_height(hgt, strength=5.2)
+hgt = hbud * 0.32 - crease * 0.38
+nrm = normal_from_height(hgt, strength=6.2)
 save_png(nrm, "skin_normal.png")
 
 # ORM: R=occlusion, G=roughness, B=metal
-rough = 0.50 + (fbm(S, S, 811, (44, 15, 5), (0.45, 0.35, 0.20)) - 0.5) * 0.22 - crease * 0.08
+rough = 0.56 + (fbm(S, S, 811, (44, 15, 5), (0.45, 0.35, 0.20)) - 0.5) * 0.20 + crease * 0.10
 orm = np.zeros((S, S, 3), np.float32)
-orm[..., 0] = 1.0
-orm[..., 1] = np.clip(rough, 0.28, 0.72)
+orm[..., 0] = np.clip(1.0 - crease * 0.30, 0.55, 1.0)
+orm[..., 1] = np.clip(rough, 0.34, 0.78)
 orm[..., 2] = 0.0
 save_png(orm, "skin_orm.png")
 
@@ -442,36 +462,36 @@ FINGER_DEFS = {
         "base": Vector((0.0310, 0.0015, 0.095)),
         "lengths": (0.040, 0.025, 0.020),
         "radii": (0.0095, 0.0085, 0.0076, 0.0062),
-        "rest_deg": (7, 11, 8),
+        "rest_deg": (8, 12, 8),
         "spread_deg": 4.0,
     },
     "middle": {
         "base": Vector((0.0085, 0.0020, 0.098)),
         "lengths": (0.044, 0.028, 0.0215),
         "radii": (0.0098, 0.0088, 0.0078, 0.0064),
-        "rest_deg": (6, 11, 8),
+        "rest_deg": (9, 13, 9),
         "spread_deg": 0.8,
     },
     "ring": {
         "base": Vector((-0.0145, 0.0015, 0.095)),
         "lengths": (0.0405, 0.026, 0.0205),
         "radii": (0.0093, 0.0083, 0.0074, 0.0061),
-        "rest_deg": (7, 12, 8),
+        "rest_deg": (11, 15, 9),
         "spread_deg": -3.8,
     },
     "pinky": {
         "base": Vector((-0.0355, 0.0005, 0.086)),
         "lengths": (0.032, 0.020, 0.018),
         "radii": (0.0084, 0.0075, 0.0067, 0.0055),
-        "rest_deg": (8, 13, 9),
-        "spread_deg": -9.5,
+        "rest_deg": (12, 16, 10),
+        "spread_deg": -9.0,
     },
 }
 THUMB_POINTS = [
-    Vector((0.026, -0.005, 0.024)),
-    Vector((0.047, -0.010, 0.058)),
-    Vector((0.059, -0.014, 0.090)),
-    Vector((0.063, -0.018, 0.118)),
+    Vector((0.025, -0.006, 0.025)),
+    Vector((0.044, -0.013, 0.058)),
+    Vector((0.056, -0.021, 0.087)),
+    Vector((0.060, -0.028, 0.113)),
 ]
 THUMB_RADII = (0.0145, 0.0125, 0.0110, 0.0088)
 THUMB_REST_DEG = (0, 0, 0)  # baked into explicit points
@@ -554,9 +574,10 @@ def build_hand(side):
     # palm main body (ellipsoid + knuckle ridge)
     parts.append(uv_sphere("palm", (0.0, 0.0, 0.050), (0.041, 0.0145, 0.048), mat_skin, 24, 18))
     parts.append(uv_sphere("knuckle_ridge", (0.0, 0.0025, 0.082), (0.036, 0.0125, 0.020), mat_skin, 24, 16))
-    # wrist stump extending toward forearm
-    parts.append(uv_sphere("wrist", (0.0, 0.0, -0.002), (0.028, 0.0175, 0.024), mat_skin, 20, 14))
-    parts.append(uv_sphere("wrist_shaft", (0.0, 0.0, -0.020), (0.026, 0.0165, 0.028), mat_skin, 20, 14))
+    # wrist: smooth taper from palm into the cuff so no bulb/tube seam shows
+    parts.append(uv_sphere("wrist", (0.0, 0.0, 0.004), (0.0300, 0.0190, 0.0300), mat_skin, 20, 14))
+    parts.append(uv_sphere("wrist_bridge", (0.0, 0.0, 0.018), (0.0325, 0.0165, 0.0270), mat_skin, 20, 14))
+    parts.append(uv_sphere("wrist_core", (0.0, 0.0, -0.022), (0.0272, 0.0178, 0.0230), mat_skin, 18, 12))
     # thenar / hypothenar pads (palm side -Y)
     parts.append(uv_sphere("thenar", (0.0260 * sx, -0.0055, 0.040), (0.0195, 0.0140, 0.029), mat_skin, 18, 14, rot=(0.0, 0.0, -0.35 * sx)))
     parts.append(uv_sphere("hypothenar", (-0.0290 * sx, -0.0040, 0.043), (0.0150, 0.0120, 0.030), mat_skin, 18, 14, rot=(0.0, 0.0, 0.25 * sx)))
@@ -624,6 +645,47 @@ def build_hand(side):
         apply_mod(skin_raw, dm)
     now_tris = sum(max(1, len(p.vertices) - 2) for p in skin_raw.data.polygons)
     log(f"skin {side}: {now_tris} tris")
+
+    # ---- finger crease detail (geometry, after decimate) ----
+    # Shallow transverse grooves at the PIP/DIP joints make knuckles and finger
+    # folds read under close-up light without changing the rig or triangle count.
+    crease_joints = []
+    for fname, ch in chains.items():
+        pts = ch["points"]
+        radii = ch["radii"]
+        for ji in (1, 2):
+            axis = (pts[ji + 1] - pts[ji])
+            if axis.length < 1e-6:
+                continue
+            axis.normalize()
+            crease_joints.append((pts[ji], axis, radii[ji]))
+    if crease_joints:
+        me = skin_raw.data
+        for v in me.vertices:
+            bc = Vector((v.co.x, v.co.z, -v.co.y))
+            disp = Vector((0.0, 0.0, 0.0))
+            for jp, axis, jr in crease_joints:
+                rel = bc - jp
+                along = rel.dot(axis)
+                if abs(along) > 0.0045:
+                    continue
+                radial = rel - axis * (along)
+                rd = radial.length
+                if rd < 1e-5 or rd > jr * 1.25:
+                    continue
+                # only the surface of the owning finger, not inner volume
+                if rd < jr * 0.55:
+                    continue
+                # two fine crease lines per joint, fading around the finger circumference
+                g1 = math.exp(-((along + 0.00125) ** 2) / (2 * 0.00055 ** 2))
+                g2 = math.exp(-((along - 0.00125) ** 2) / (2 * 0.00055 ** 2))
+                fade = max(0.35, 1.0 - ((rd - jr) / (jr * 0.30)) ** 2) if rd > jr else 1.0
+                depth = 0.00048 * (g1 + g2) * fade
+                disp -= radial.normalized() * depth
+            if disp.length_squared > 0:
+                bc += disp
+                v.co = Vector((bc.x, -bc.z, bc.y))
+        me.update()
 
     # ---- vertex groups / weights ----
     group_names = [f"forearm{suffix}", f"hand{suffix}"]
@@ -778,25 +840,29 @@ def build_hand(side):
     # Sleeve extends from wrist back toward the elbow (-Z contract).
     # Cuff: ribbed open cylinder around wrist; sleeve: tapered body.
     sleeve_parts = []
-    # cuff ribs: alternating radii rings along z -0.050 .. -0.006
+    # snug ribbed cuff: wide where it meets the sleeve, hugging the wrist at the
+    # rim so the skin emerges from the fabric without a visible tube seam.
     rib_specs = []
-    n_ribs = 12
-    z0, z1 = -0.052, 0.006
+    n_ribs = 14
+    z0, z1 = -0.056, 0.012
     for i in range(n_ribs + 1):
-        t = i / n_ribs
+        t = i / n_ribs  # 0 = sleeve junction, 1 = wrist rim
         z = z0 + (z1 - z0) * t
-        # slight bell shape: tighter at wrist
-        base_rx = 0.0345 + (t ** 1.5) * 0.0048
-        base_ry = 0.0278 + (t ** 1.5) * 0.0040
-        bulge = 0.0013 if i % 2 == 0 else 0.0
+        base_rx = 0.0382 - 0.0062 * (t ** 0.85)
+        base_ry = 0.0300 - 0.0084 * (t ** 0.85)
+        bulge = 0.0011 if i % 2 == 0 else 0.0
+        # rolled rim: tiny extra turnaround at the wrist edge
+        if i == n_ribs:
+            base_rx -= 0.0006
+            base_ry -= 0.0006
+            bulge = 0.0007
         rib_specs.append((z, base_rx + bulge, base_ry + bulge, 0.0))
-    # add intermediate rings for smooth ribbing
     dense_specs = []
     for i in range(len(rib_specs) - 1):
         a = rib_specs[i]
         b = rib_specs[i + 1]
         dense_specs.append(a)
-        dense_specs.append(((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5 * 0.965, (a[2] + b[2]) * 0.5 * 0.965, 0.0))
+        dense_specs.append(((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5 * 0.968, (a[2] + b[2]) * 0.5 * 0.968, 0.0))
     dense_specs.append(rib_specs[-1])
     cuff = loft_ring_mesh(f"cuff_{side}", dense_specs, mat_cuff, segments=36, cap_start=False, cap_end=False)
     # solid thickness: solidify modifier
