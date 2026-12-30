@@ -31,6 +31,7 @@ import {
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRAWING, paintChildDrawing } from './logic';
+import { LoadProgress, loadGltf } from './loadProgress';
 import { CRADLE, DOOR, ROOM, TABLE } from './world';
 
 export interface NoteMarker {
@@ -249,9 +250,9 @@ export class Basement {
   private highQuality = true;
   private shadowsEnabled = true;
 
-  async load(url: string): Promise<void> {
+  async load(url: string, onProgress?: LoadProgress): Promise<void> {
     try {
-      const gltf = await new GLTFLoader().loadAsync(url);
+      const gltf = await loadGltf(new GLTFLoader(), url, onProgress);
       this.gltfRoot = gltf.scene;
       this.root.add(gltf.scene);
       this.prepareMeshes(gltf.scene);

@@ -200,9 +200,15 @@
         <div id="hover-label" class="hover-label hidden" aria-hidden="true"></div>
       </section>
 
-      <!-- ───── Photo mode exit hint ───── -->
+      <!-- ───── Photo mode hint and controls ───── -->
       <div id="photo-ui" class="photo-ui" aria-hidden="true">
-        <div id="photo-exit-hint" class="photo-exit-hint">Фоторежим · <kbd>P</kbd> — выйти</div>
+        <div id="photo-exit-hint" class="photo-exit-hint">
+          Фоторежим · колесо — зум · <kbd>H</kbd> — руки · <kbd>F</kbd> — снимок · <kbd>P</kbd> — выйти
+        </div>
+        <div class="photo-actions">
+          <button id="btn-photo-hands" class="photo-action" type="button" aria-pressed="false" aria-label="Показать руки в кадре" title="Показать руки (H)">Руки</button>
+          <button id="btn-photo-save" class="photo-action" type="button" aria-label="Сохранить кадр" title="Сохранить кадр (F)">Снимок</button>
+        </div>
       </div>
 
       <!-- ───── Reading note ───── -->
@@ -254,7 +260,7 @@
                 <li><kbd>R</kbd> — вернуть ручки, ножки и голову в исходную позу</li>
                 <li><kbd>H</kbd> или <kbd>F1</kbd> — эта памятка, <kbd>Esc</kbd> — пауза и меню</li>
                 <li><kbd>G</kbd> — качество графики (высокое / низкое), <kbd>M</kbd> — звук</li>
-                <li><kbd>P</kbd> — фоторежим: скрыть интерфейс и руки, камера и ходьба работают; <kbd>P</kbd> или <kbd>Esc</kbd> — выйти</li>
+                <li><kbd>P</kbd> — фоторежим: скрыть интерфейс, колесо — зум, <kbd>H</kbd> — показать/скрыть руки, <kbd>F</kbd> — сохранить кадр; <kbd>P</kbd> или <kbd>Esc</kbd> — выйти</li>
               </ul>
             </div>
             <div>
@@ -266,7 +272,7 @@
                 <li>В режиме «гладить» поставь палец на Пупса и веди по животу, щёчкам или пяточкам — это касание и щекотка; 3D-рука следует за пальцем.</li>
                 <li>В режиме «хватать» потяни пальцем торс, ручку, ножку или голову — Пупс поднимется; отпусти палец, чтобы опустить или уложить в колыбель.</li>
                 <li>Коснись пальцем записки, рисунка на столе или магнитофона на табурете — они откроются или заиграют.</li>
-                <li>Кнопка <em>«Фото»</em> (или <kbd>P</kbd>) — фоторежим без интерфейса; джойстик и обзор продолжают работать, повторное нажатие возвращает HUD.</li>
+                <li>Кнопка <em>«Фото»</em> (или <kbd>P</kbd>) — фоторежим без интерфейса; джойстик и обзор продолжают работать; внизу справа доступны кнопки «Руки» и «Снимок», повторное нажатие «Фото» возвращает HUD.</li>
               </ul>
               <h3>VR (WebXR)</h3>
               <ul class="key-list">

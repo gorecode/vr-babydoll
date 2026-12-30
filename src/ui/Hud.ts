@@ -31,6 +31,8 @@ export interface HudCallbacks {
   onPhotoToggle(): void;
   onDrawingClose(): void;
   onRadioStop(): void;
+  onPhotoHandsToggle(): void;
+  onPhotoSave(): void;
 }
 
 export interface EndingSummary {
@@ -151,6 +153,9 @@ export class Hud {
   private readonly btnPauseQuality = byId<HTMLButtonElement>('btn-pause-quality');
   private readonly btnHandMode = byId<HTMLButtonElement>('btn-hand-mode');
   private readonly btnPhoto = byId<HTMLButtonElement>('btn-photo');
+  private readonly btnPhotoHands = byId<HTMLButtonElement>('btn-photo-hands');
+  private readonly btnPhotoSave = byId<HTMLButtonElement>('btn-photo-save');
+  private readonly photoUi = byId<HTMLDivElement>('photo-ui');
   private readonly btnSound = byId<HTMLButtonElement>('btn-sound');
   private readonly btnQuality = byId<HTMLButtonElement>('btn-quality');
   private readonly btnMenu = byId<HTMLButtonElement>('btn-menu');
@@ -182,6 +187,8 @@ export class Hud {
   private endingOpen = false;
   private exitOpen = false;
   private photoOpen = false;
+  private photoHandsVisible = false;
+  private photoSaveTimer = 0;
   private toastTimers = new Set<number>();
   private onboardingVisible = false;
   private onboardingTimer = 0;
@@ -222,6 +229,8 @@ export class Hud {
     this.btnPauseQuality.addEventListener('click', () => this.cb.onQualityToggle());
     this.btnHandMode.addEventListener('click', () => this.cb.onHandModeToggle());
     this.btnPhoto.addEventListener('click', () => this.cb.onPhotoToggle());
+    this.btnPhotoHands.addEventListener('click', () => this.cb.onPhotoHandsToggle());
+    this.btnPhotoSave.addEventListener('click', () => this.cb.onPhotoSave());
     // Clicking the dimmed backdrop closes the note (not the ending).
     this.noteModal.addEventListener('click', (e) => {
       if (e.target === this.noteModal) this.cb.onNoteClose();
@@ -745,14 +754,37 @@ export class Hud {
 
   setPhotoMode(active: boolean): void {
     this.photoOpen = active;
+    window.clearTimeout(this.photoSaveTimer);
+    this.btnPhotoSave.textContent = 'Снимок';
+    this.btnPhotoSave.classList.remove('is-saved');
     document.body.classList.toggle('photo-mode', active);
     this.btnPhoto.setAttribute('aria-pressed', String(active));
     this.btnPhoto.classList.toggle('is-active', active);
     this.btnPhoto.title = active ? 'Выйти из фоторежима (P)' : 'Фоторежим (P)';
+    this.photoUi.setAttribute('aria-hidden', String(!active));
     if (active) {
       this.setPointerVisible(false);
       this.setHoverLabel(null);
     }
+    this.setPhotoHandsVisible(false);
+  }
+
+  setPhotoHandsVisible(visible: boolean): void {
+    this.photoHandsVisible = visible;
+    this.btnPhotoHands.setAttribute('aria-pressed', String(visible));
+    this.btnPhotoHands.classList.toggle('is-active', visible);
+    this.btnPhotoHands.title = visible ? 'Скрыть руки (H)' : 'Показать руки (H)';
+    this.btnPhotoHands.setAttribute('aria-label', visible ? 'Скрыть руки в кадре' : 'Показать руки в кадре');
+  }
+
+  flashPhotoSaved(): void {
+    window.clearTimeout(this.photoSaveTimer);
+    this.btnPhotoSave.textContent = 'Сохранено';
+    this.btnPhotoSave.classList.add('is-saved');
+    this.photoSaveTimer = window.setTimeout(() => {
+      this.btnPhotoSave.textContent = 'Снимок';
+      this.btnPhotoSave.classList.remove('is-saved');
+    }, 1400);
   }
 
   get isPhotoMode(): boolean {
@@ -780,6 +812,7 @@ export class Hud {
     exitOpen: boolean;
     prompt: string;
     photoOpen: boolean;
+    photoHandsVisible: boolean;
   } {
     return {
       noteOpen: this.noteOpen,
@@ -791,6 +824,7 @@ export class Hud {
       exitOpen: this.exitOpen,
       prompt: this.lastPrompt,
       photoOpen: this.photoOpen,
+      photoHandsVisible: this.photoHandsVisible,
     };
   }
 }
