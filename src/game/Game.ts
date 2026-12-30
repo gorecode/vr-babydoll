@@ -29,7 +29,8 @@ import { audio } from '../audio/AudioEngine';
 import { Hud, QualityMode } from '../ui/Hud';
 import { Basement, NoteMarker } from './Basement';
 import { HandRig, HandsAsset, loadHandsAsset, orientHand } from './Hands';
-import { bootLabel, bootProgress } from './boot';
+import { bootProgress, bootText } from './boot';
+import type { LoadProgress } from './loadProgress';
 import { applyLookDelta, isAtExitDoor, MOUSE_LOOK_SENSITIVITY, rayHitsDoorPlane, TOUCH_LOOK_SENSITIVITY } from './navigation';
 import { resolveQuality } from './quality';
 import { GameEvent, GameProgress, LULLABY_SECONDS, NOTES } from './logic';
@@ -432,17 +433,21 @@ export class Game {
 
   // ─────────────────────────── init ───────────────────────────
 
+  private reportBoot(stage: Parameters<typeof bootProgress>[0], fraction: number): void {
+    this.hud.setBoot(bootProgress(stage, fraction), bootText(stage, fraction));
+  }
+
   async init(): Promise<void> {
-    this.hud.setBoot(bootProgress('basement'), bootLabel('basement'));
-    await this.basement.load(`${import.meta.env.BASE_URL}models/basement.glb`);
-    this.hud.setBoot(bootProgress('pups'), bootLabel('pups'));
-    await this.pups.load(`${import.meta.env.BASE_URL}models/pups.glb`);
+    this.reportBoot('basement', 0);
+    await this.basement.load(`${import.meta.env.BASE_URL}models/basement.glb`, (f) => this.reportBoot('basement', f));
+    this.reportBoot('pups', 0);
+    await this.pups.load(`${import.meta.env.BASE_URL}models/pups.glb`, (f) => this.reportBoot('pups', f));
     this.pups.setCamera(this.camera);
-    this.hud.setBoot(bootProgress('hands'), bootLabel('hands'));
-    await this.loadHands();
+    this.reportBoot('hands', 0);
+    await this.loadHands((f) => this.reportBoot('hands', f));
     // Re-apply quality now that the basement lights, dust and shadows exist.
     this.applyQuality();
-    this.hud.setBoot(bootProgress('finish'), bootLabel('finish'));
+    this.reportBoot('finish', 1);
 
     // VR capability probe
     try {
@@ -470,9 +475,9 @@ export class Game {
     }
   }
 
-  private async loadHands(): Promise<void> {
+  private async loadHands(onProgress?: LoadProgress): Promise<void> {
     try {
-      this.handsAsset = await loadHandsAsset(`${import.meta.env.BASE_URL}models/hands.glb`);
+      this.handsAsset = await loadHandsAsset(`${import.meta.env.BASE_URL}models/hands.glb`, onProgress);
       const rigs: HandRig[] = [...this.handRigs];
       if (this.xr) {
         for (const grip of this.xr.gripRigs) rigs.push(grip.rig);

@@ -11,6 +11,7 @@ import {
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { LoadProgress, loadGltf } from './loadProgress';
 
 export type HandSide = 'L' | 'R';
 
@@ -23,8 +24,8 @@ const FAN_SIGN: Record<string, number> = { index: -1, middle: -0.15, ring: 0.45,
 const CURL_GAIN: [number, number, number] = [1.0, 1.22, 0.85];
 
 /** Load the rigged hands GLB built by tools/blender/build_hands.py. */
-export async function loadHandsAsset(url: string): Promise<HandsAsset> {
-  const gltf = await new GLTFLoader().loadAsync(url);
+export async function loadHandsAsset(url: string, onProgress?: LoadProgress): Promise<HandsAsset> {
+  const gltf = await loadGltf(new GLTFLoader(), url, onProgress);
   const scene = gltf.scene;
   scene.traverse((object) => {
     const mesh = object as Mesh;
