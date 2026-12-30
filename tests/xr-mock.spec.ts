@@ -625,6 +625,24 @@ test.describe('WebXR mock-стенд', () => {
     expect(panel.scaleY).toBeGreaterThan(0.5);
     expect(panel.hint).toBe('');
     expect(panel.hudDrawingOpen).toBe(false);
+    // A connected controller with a lost pose must not close the document.
+    const savedPoses = await page.evaluate(() => {
+      const mock = (window as unknown as { __XR_MOCK__: any }).__XR_MOCK__;
+      const spaces = [mock.sources[0].targetRaySpace, mock.sources[0].gripSpace];
+      const poses = spaces.map((space) => mock.poses.get(space));
+      for (const space of spaces) mock.poses.set(space, null);
+      return poses;
+    });
+    await waitXRFrames(page, 2);
+    expect((await getXRMock(page)).connected[0]).toBe(true);
+    await select(0);
+    expect((await panelState()).open).toBe(true);
+    await page.evaluate((poses) => {
+      const mock = (window as unknown as { __XR_MOCK__: any }).__XR_MOCK__;
+      const spaces = [mock.sources[0].targetRaySpace, mock.sources[0].gripSpace];
+      spaces.forEach((space, i) => mock.poses.set(space, poses[i]));
+    }, savedPoses);
+    await waitXRFrames(page, 2);
     // Trigger closes the panel and the action hint returns.
     await select();
     await waitPanel('drawing', false);
@@ -832,6 +850,7 @@ test('XR room-scale: дверь и колыбель считаются по ми
     rig: [number, number, number];
     yaw: number;
     headLocal: [number, number, number];
+    headQuat?: [number, number, number, number];
     controllerOriginWorld: [number, number, number];
     controllerTargetWorld: [number, number, number];
     index?: number;
@@ -840,14 +859,14 @@ test('XR room-scale: дверь и колыбель считаются по ми
       const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
       const mock = (window as unknown as {
         __XR_MOCK__: {
-          setHeadPose: (p: number[]) => void;
+          setHeadPose: (p: number[], q?: number[]) => void;
           setControllerAim: (i: number, p: number[], t: number[]) => void;
         };
       }).__XR_MOCK__;
       g.playerRig.position.set(cfg.rig[0], cfg.rig[1], cfg.rig[2]);
       g.playerRig.rotation.y = cfg.yaw;
       g.playerRig.updateMatrixWorld(true);
-      mock.setHeadPose(cfg.headLocal);
+      mock.setHeadPose(cfg.headLocal, cfg.headQuat);
       const origin = g.camera.position.clone().set(...cfg.controllerOriginWorld);
       const target = g.camera.position.clone().set(...cfg.controllerTargetWorld);
       g.playerRig.worldToLocal(origin);
@@ -862,6 +881,35 @@ test('XR room-scale: дверь и колыбель считаются по ми
     });
     await waitXRFrames(page, 1);
   };
+  const hintProjection = () =>
+    page.evaluate(() => {
+      const g = (window as unknown as { __PUPS_GAME__: any; __PUPS__: any }).__PUPS_GAME__;
+      const sprite = g.xrHintSprite;
+      if (!sprite) return null;
+      const world = g.camera.position.clone();
+      sprite.getWorldPosition(world);
+      const local = g.camera.worldToLocal(world.clone());
+      const ndc = world.clone().project(g.camera);
+      return {
+        visible: sprite.visible as boolean,
+        text: (window as unknown as { __PUPS__: any }).__PUPS__.getState().xrHint as string,
+        local: local.toArray() as [number, number, number],
+        ndc: ndc.toArray() as [number, number, number],
+      };
+    });
+  const expectHintInView = async (textPart: string): Promise<void> => {
+    const view = await hintProjection();
+    expect(view).not.toBeNull();
+    expect(view!.visible).toBe(true);
+    expect(view!.text).toContain(textPart);
+    // Camera looks down local -Z: the hint must be in front, not behind or sideways.
+    expect(view!.local[2]).toBeLessThan(-0.3);
+    expect(Math.abs(view!.ndc[0])).toBeLessThan(0.9);
+    expect(Math.abs(view!.ndc[1])).toBeLessThan(0.9);
+    expect(view!.ndc[2]).toBeGreaterThan(-1);
+    expect(view!.ndc[2]).toBeLessThan(1);
+  };
+  const yawQuat = (yaw: number): [number, number, number, number] => [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)];
   const worldHead = (): Promise<[number, number, number]> =>
     page.evaluate(() => {
       const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
@@ -887,6 +935,7 @@ test('XR room-scale: дверь и колыбель считаются по ми
   expect(head[0]).toBeCloseTo(-2.9, 2);
   expect(head[2]).toBeCloseTo(-0.5, 2);
   await waitForState(page, (s) => s.xrHint?.includes('укрыть') === true, 15_000);
+  await expectHintInView('укрыть');
 
   // Door: same world head (2.55, 1.6, -3.2) with different rig/head offsets and yaw.
   const doorCases: Array<{ rig: [number, number, number]; yaw: number; headLocal: [number, number, number] }> = [
@@ -898,6 +947,8 @@ test('XR room-scale: дверь и колыбель считаются по ми
   for (const cfg of doorCases) {
     await configure({
       ...cfg,
+      // Turn the head so the physical gaze looks along world -Z at the door.
+      headQuat: yawQuat(-cfg.yaw),
       controllerOriginWorld: [2.55, 1.25, -3.05],
       controllerTargetWorld: [2.55, 1.25, -3.8],
     });
@@ -905,10 +956,12 @@ test('XR room-scale: дверь и колыбель считаются по ми
     expect(head[0]).toBeCloseTo(2.55, 2);
     expect(head[2]).toBeCloseTo(-3.2, 2);
     await waitForState(page, (s) => s.nearExitDoor === true && s.xrHint?.includes('выйти') === true, 15_000);
+    await expectHintInView('выйти');
   }
   // The last configuration actually leaves through the door while the headset stays on.
   await select(0);
-  await waitForState(page, (s) => s.exitShown && !s.hud.exitOpen && s.xrActive, 15_000);
+  await waitForState(page, (s) => s.exitShown && !s.hud.exitOpen && s.xrActive && s.xrHint?.includes('вышел') === true, 15_000);
+  await expectHintInView('вышел');
   await endXRSession(page);
   await waitForState(page, (s) => !s.xrActive && s.hud.exitOpen, 10_000);
   await expect(page.locator('#exit-screen')).toBeVisible();
@@ -959,5 +1012,133 @@ test('XR: потеря наведённого контроллера не пер
   );
   expect(hinted.xrHint).toBe('Щипок — включить запись');
   expect((await getXRMock(page)).connected[0]).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+test('XR: панель документа выбирает незаслонённую позицию над столом вблизи и вдали', async ({ page }) => {
+  test.setTimeout(150_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await bootWithFakeXR(page);
+  await enterXR(page);
+  await page.evaluate(() => {
+    const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+    g.playerRig.position.set(0, 0, 0);
+    g.playerRig.rotation.y = 0;
+    g.playerRig.updateMatrixWorld(true);
+  });
+
+  const viewAt = async (head: [number, number, number], target: [number, number, number]): Promise<void> => {
+    await page.evaluate(({ head, target }) => {
+      const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+      const mock = (window as unknown as { __XR_MOCK__: any }).__XR_MOCK__;
+      const dx = target[0] - head[0];
+      const dy = target[1] - head[1];
+      const dz = target[2] - head[2];
+      const len = Math.hypot(dx, dy, dz) || 1;
+      const d = [dx / len, dy / len, dz / len];
+      // Rotate (0, 0, -1) onto the gaze direction for the mock viewer pose.
+      const vx = 0;
+      const vy = 0;
+      const vz = -1;
+      const crx = vy * d[2] - vz * d[1];
+      const cry = vz * d[0] - vx * d[2];
+      const crz = vx * d[1] - vy * d[0];
+      const dot = vx * d[0] + vy * d[1] + vz * d[2];
+      let qx = crx;
+      let qy = cry;
+      let qz = crz;
+      let qw = 1 + dot;
+      let ql = Math.hypot(qx, qy, qz, qw);
+      if (ql < 1e-6) {
+        qx = 1;
+        qy = 0;
+        qz = 0;
+        qw = 0;
+        ql = 1;
+      }
+      mock.setHeadPose(head, [qx / ql, qy / ql, qz / ql, qw / ql]);
+      g.__xrSkipRender = false;
+    }, { head, target });
+    await waitXRFrames(page, 2);
+    await page.evaluate(() => {
+      (window as unknown as { __PUPS_GAME__: { __xrSkipRender: boolean } }).__PUPS_GAME__.__xrSkipRender = true;
+    });
+    await waitXRFrames(page, 1);
+  };
+
+  const drawing = await page.evaluate(() => {
+    const p = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__.basement.drawingFocus;
+    return [p.x, p.y, p.z] as [number, number, number];
+  });
+
+  const openDrawingAndCheck = async (): Promise<void> => {
+    await page.evaluate(() => {
+      const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+      g.xr.panel.close();
+      (window as unknown as { __PUPS__: any }).__PUPS__.readDrawing();
+    });
+    await page.waitForFunction(
+      () => {
+        const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+        return g.xr.panel.isOpen && g.xr.panel.activeDocument?.kind === 'drawing' && g.xr.panel.mesh.visible;
+      },
+      null,
+      { timeout: 20_000, polling: 100 },
+    );
+    await waitXRFrames(page, 2);
+    const check = await page.evaluate(() => {
+      const g = (window as unknown as { __PUPS_GAME__: any }).__PUPS_GAME__;
+      const mesh = g.xr.panel.mesh;
+      mesh.updateMatrixWorld(true);
+      g.camera.updateMatrixWorld(true);
+      const center = mesh.position.clone();
+      const camPos = g.camera.getWorldPosition(g.camera.position.clone());
+      let blocked = 0;
+      let outside = 0;
+      for (const lx of [-0.35, 0, 0.35]) {
+        for (const ly of [-0.35, 0, 0.35]) {
+          const point = center.clone().set(lx, ly, 0);
+          mesh.localToWorld(point);
+          const rayDir = point.clone().sub(camPos);
+          const dist = rayDir.length();
+          rayDir.normalize();
+          g.raycaster.set(camPos, rayDir);
+          g.raycaster.near = 0.01;
+          g.raycaster.far = dist - 0.05;
+          const hit = g.raycaster
+            .intersectObject(g.basement.occluderRoot, true)
+            .some((h: any) => h.object?.isMesh && h.object.visible && h.distance < dist - 0.05);
+          if (hit) blocked += 1;
+          const sampleNdc = point.clone().project(g.camera);
+          if (sampleNdc.z < -1 || sampleNdc.z > 1 || Math.abs(sampleNdc.x) > 1 || Math.abs(sampleNdc.y) > 1) {
+            outside += 1;
+          }
+        }
+      }
+      const local = g.camera.worldToLocal(center.clone());
+      const ndc = center.clone().project(g.camera);
+      return {
+        center: center.toArray() as [number, number, number],
+        blocked,
+        outside,
+        localZ: local.z,
+        ndc: ndc.toArray() as [number, number, number],
+      };
+    });
+    expect(check.center[1], 'document panel must be above the tabletop').toBeGreaterThan(0.84);
+    expect(check.blocked, 'document center and text samples must be unobstructed').toBe(0);
+    expect(check.outside, 'document center and text samples must stay inside the view').toBe(0);
+    expect(check.localZ).toBeLessThan(-0.3);
+    expect(Math.abs(check.ndc[0])).toBeLessThan(0.95);
+    expect(Math.abs(check.ndc[1])).toBeLessThan(0.95);
+  };
+
+  // Near the table looking down at the drawing: the old placement landed under the tabletop.
+  await viewAt([0.27, 1.6, 0.82], drawing);
+  await openDrawingAndCheck();
+  // Farther back, same downward gaze at the drawing.
+  await viewAt([0.27, 1.6, 1.8], drawing);
+  await openDrawingAndCheck();
   expect(errors).toEqual([]);
 });

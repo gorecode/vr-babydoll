@@ -860,6 +860,11 @@ export class Basement {
     return null;
   }
 
+  /** Static room geometry used for world-panel visibility checks. */
+  get occluderRoot(): Object3D {
+    return this.gltfRoot ?? this.root;
+  }
+
   get hasLampNode(): boolean {
     return this.lampBulb !== null;
   }

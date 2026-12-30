@@ -376,6 +376,9 @@ export class Game {
   private readonly _xrV7 = new Vector3();
   private readonly _xrV8 = new Vector3();
   private readonly _xrHeadWorld = new Vector3();
+  private readonly _xrHintOrigin = new Vector3();
+  private readonly _xrHintDir = new Vector3();
+  private readonly _xrHintUp = new Vector3();
   private readonly _xrInfoA: XRPointInfo = {
     point: new Vector3(),
     forward: new Vector3(),
@@ -3172,7 +3175,7 @@ export class Game {
       controller.addEventListener('selectstart', () => this.onXRSelectStart(i));
       controller.addEventListener('selectend', () => this.onXRSelectEnd(i));
     }
-    const panel = new XrPanel();
+    const panel = new XrPanel(() => this.basement.occluderRoot);
     this.scene.add(panel.mesh);
     this.xr = {
       controllers,
@@ -3211,7 +3214,7 @@ export class Game {
     sprite.position.set(0, 1.25, -1.0);
     sprite.renderOrder = 999;
     sprite.visible = false;
-    this.playerRig.add(sprite);
+    this.scene.add(sprite);
     this.xrHintSprite = sprite;
     this.xrHintCanvas = canvas;
     this.xrHintTexture = texture;
@@ -3245,6 +3248,21 @@ export class Game {
       this.xrHintTexture.needsUpdate = true;
     }
     this.xrHintSprite.visible = this.xrActive && text.length > 0;
+    if (this.xrHintSprite.visible) this.positionXRHint();
+  }
+
+  private positionXRHint(): void {
+    const sprite = this.xrHintSprite;
+    if (!sprite) return;
+    this.camera.getWorldPosition(this._xrHintOrigin);
+    this.camera.getWorldQuaternion(this._q1);
+    this._xrHintDir.set(0, 0, -1).applyQuaternion(this._q1);
+    this._xrHintUp.set(0, 1, 0).applyQuaternion(this._q1);
+    // Keep the hint in front of the viewer's actual gaze, slightly below center.
+    sprite.position
+      .copy(this._xrHintOrigin)
+      .addScaledVector(this._xrHintDir, 1.05)
+      .addScaledVector(this._xrHintUp, -0.11);
   }
 
   private probeXRAction(info: XRPointInfo): { action: WorldActionKind | null; note: NoteMarker | null } {
@@ -3548,12 +3566,20 @@ export class Game {
     return out;
   }
 
-  /** A slot can only aim or close panels while connected and currently posed. */
-  private xrSlotReady(index: number): boolean {
+  /** Connected slot with a live pose, independent of whether its aim ray is drawn. */
+  private xrSlotPoseReady(index: number): boolean {
     const xr = this.xr;
     if (!xr || !xr.connected[index]) return false;
     if (xr.handSpaces[index].visible) return xr.trackedRigs[index].root.visible;
-    return xr.controllers[index].visible && (xr.gripRigs[index].line.visible || xr.selecting === index);
+    return xr.controllers[index].visible;
+  }
+
+  /** A slot can aim actions only when it also has a visible aim ray (or owns the active grab). */
+  private xrSlotReady(index: number): boolean {
+    if (!this.xrSlotPoseReady(index)) return false;
+    const xr = this.xr!;
+    if (xr.handSpaces[index].visible) return true;
+    return xr.gripRigs[index].line.visible || xr.selecting === index;
   }
 
   private updateXR(dt: number): void {
@@ -3728,7 +3754,8 @@ export class Game {
 
   private onXRSelectStart(index: number): void {
     const xr = this.xr;
-    if (!xr || !this.xrActive || !xr.connected[index] || this.phase !== 'playing' || this.exitShown) return;
+    if (!xr || !this.xrActive || this.phase !== 'playing' || this.exitShown) return;
+    if (!this.xrSlotPoseReady(index)) return;
     if (xr.panel.isOpen) {
       xr.panel.close();
       return;
