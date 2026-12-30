@@ -526,6 +526,58 @@ describe('AudioEngine with a fake AudioContext', () => {
     }
   });
 
+  it.each(['tape', 'music box'])('fades basement lullabies for the %s and resumes between phrases', async (source) => {
+    vi.useFakeTimers();
+    const engine = new AudioEngine();
+    try {
+      vi.stubGlobal('AudioContext', FakeAudioContext);
+      await engine.unlock();
+      const ctx = FakeAudioContext.instances[0];
+      engine.startAmbient();
+
+      const tick = (time: number) => {
+        const before = ctx.created.length;
+        ctx.currentTime = time;
+        vi.advanceTimersByTime(200);
+        // Only the wordless melody slides between several sustained notes.
+        return ctx.created.slice(before).find((node): node is FakeOscillatorNode =>
+          node instanceof FakeOscillatorNode && node.type === 'triangle' &&
+          node.frequency.calls.filter((call) => call.method === 'linearRampToValueAtTime').length >= 6,
+        );
+      };
+      expect(tick(3)).toBeUndefined();
+      const first = tick(4);
+      expect(first?.started).toBe(true);
+      expect(first?.stopped).toBe(true);
+      expect(tick(5)).toBeUndefined();
+
+      if (source === 'tape') engine.startTape();
+      else engine.startMusicBox();
+      const gate = ctx.created.find((node): node is FakeGainNode =>
+        node instanceof FakeGainNode && node.gain.calls.some((call) =>
+          call.method === 'setTargetAtTime' && call.value === 0 && call.time === 5),
+      );
+      expect(gate).toBeDefined();
+      expect(tick(40)).toBeUndefined();
+      if (source === 'tape') engine.stopTape();
+      else engine.stopMusicBox();
+      expect(tick(41)).toBeUndefined();
+      const second = tick(45);
+      expect(second).toBeDefined();
+      expect(second?.frequency.value).not.toBe(first?.frequency.value);
+      expect(gate?.gain.value).toBe(1);
+
+      engine.stopAmbient();
+      vi.advanceTimersByTime(8000);
+      expect(second?.disconnectCount).toBeGreaterThan(0);
+      expect(tick(80)).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      engine.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it('starts and stops the tape recording safely and cleans up nodes', async () => {
     vi.useFakeTimers();
     try {
