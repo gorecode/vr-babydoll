@@ -21,7 +21,7 @@
 ## Структура
 
 ```
-public/models/       GLB-ассеты (pups.glb, basement.glb)
+public/models/       GLB-ассеты (pups.glb, basement.glb, hands.glb)
 public/textures/     Текстуры, не встроенные в GLB
 public/audio/        Звуковые файлы (если появятся)
 src/                 Three.js-игра и UI
@@ -53,3 +53,4 @@ Blender 4.5 LTS на машине сборки: `/home/enikey/tools/blender/blen
 
 - `public/models/pups.glb`: кукла в боди, лежит на спине в T/A-позе, начало координат — на полу под куклой, голова в сторону −Z, ноги в сторону +Z, лицо смотрит в +Y. Кости по именам из контракта. Анимации: `idle`, `blink`, `giggle`, `cry`, `sleep`, `surprise`.
 - `public/models/basement.glb`: подвал в метрах, пол y=0, центр комнаты в начале координат, x ∈ [−4.5, 4.5], z ∈ [−3.8, 3.8], потолок y=2.8. Обязательные узлы: `Table_Top`, `Cradle`, `Door`, `Lamp_Bulb`, `Lamp_Cord`, `Floor`, `Wall_Back`.
+- `public/models/hands.glb`: две риггованные кисти (`Hand_R_Rig`, `Hand_L_Rig`; кости `forearm_*`, `hand_*`, `thumb/index/middle/ring/pinky_01..03_*`), запястье в начале координат, пальцы +Z, тыльная сторона +Y. Контракт — `docs/CONTRACTS.md` §5.

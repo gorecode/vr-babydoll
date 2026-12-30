@@ -306,6 +306,24 @@
           <div class="ending-credit">ПУПС · Three.js · WebXR · Blender</div>
         </div>
       </div>
+
+      <!-- ───── Exit (door) ───── -->
+      <div id="exit-screen" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="exit-title">
+        <div class="ending-card">
+          <div class="ending-kicker">Финал · выход</div>
+          <h2 id="exit-title">Ты вышел из подвала</h2>
+          <p id="exit-text"></p>
+          <div class="ending-stats">
+            <div><span class="stat-label">Доверие</span><span class="stat-value" id="exit-trust">0</span></div>
+            <div><span class="stat-label">Записки</span><span class="stat-value" id="exit-notes">0 / 3</span></div>
+            <div><span class="stat-label">Время</span><span class="stat-value" id="exit-time">0:00</span></div>
+          </div>
+          <div class="ending-actions">
+            <button id="btn-exit-again" class="btn btn-primary" type="button">Начать заново</button>
+          </div>
+          <div class="ending-credit">ПУПС · Three.js · WebXR · Blender</div>
+        </div>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

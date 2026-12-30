@@ -109,6 +109,12 @@ export class Hud {
   private readonly endingTrust = byId<HTMLSpanElement>('ending-trust');
   private readonly endingNotes = byId<HTMLSpanElement>('ending-notes');
   private readonly endingTime = byId<HTMLSpanElement>('ending-time');
+  private readonly exitScreen = byId<HTMLDivElement>('exit-screen');
+  private readonly exitTitle = byId<HTMLHeadingElement>('exit-title');
+  private readonly exitText = byId<HTMLParagraphElement>('exit-text');
+  private readonly exitTrust = byId<HTMLSpanElement>('exit-trust');
+  private readonly exitNotes = byId<HTMLSpanElement>('exit-notes');
+  private readonly exitTime = byId<HTMLSpanElement>('exit-time');
   private readonly soundIcon = byId<HTMLSpanElement>('sound-icon');
   private readonly qualityIcon = byId<HTMLSpanElement>('quality-icon');
   private readonly btnPauseSound = byId<HTMLButtonElement>('btn-pause-sound');
@@ -142,6 +148,7 @@ export class Hud {
   private helpOpen = false;
   private pauseOpen = false;
   private endingOpen = false;
+  private exitOpen = false;
   private photoOpen = false;
   private toastTimers = new Set<number>();
   private onboardingVisible = false;
@@ -171,6 +178,7 @@ export class Hud {
     byId('btn-restart').addEventListener('click', () => this.cb.onRestart());
     this.btnEndingAgain.addEventListener('click', () => this.cb.onRestart());
     byId('btn-ending-stay').addEventListener('click', () => this.cb.onEndingStay());
+    byId('btn-exit-again').addEventListener('click', () => this.cb.onRestart());
     this.btnNoteClose.addEventListener('click', () => this.cb.onNoteClose());
     this.btnOnboardingDismiss.addEventListener('click', () => this.dismissOnboarding());
     document.addEventListener('keydown', (e) => this.onFocusTrapKeydown(e));
@@ -190,6 +198,7 @@ export class Hud {
   }
 
   private topModal(): HTMLElement | null {
+    if (!this.exitScreen.classList.contains('hidden')) return this.exitScreen;
     if (!this.endingScreen.classList.contains('hidden')) return this.endingScreen;
     if (!this.helpModal.classList.contains('hidden')) return this.helpModal;
     if (!this.noteModal.classList.contains('hidden')) return this.noteModal;
@@ -250,6 +259,7 @@ export class Hud {
       [this.helpModal, this.helpOpen],
       [this.pauseMenu, this.pauseOpen],
       [this.endingScreen, this.endingOpen],
+      [this.exitScreen, this.exitOpen],
     ];
     for (const [el, open] of dialogs) {
       if (open && el === top) {
@@ -436,8 +446,34 @@ export class Hud {
     return this.endingOpen;
   }
 
+  /** Final screen after the player walks out through the open door in the epilogue. */
+  showExit(summary: EndingSummary): void {
+    this.exitOpen = true;
+    this.exitTitle.textContent = 'Ты вышел из подвала';
+    this.exitText.textContent =
+      summary.variant === 'warm'
+        ? 'Тёплый свет остался позади. Пупс тихо спит в колыбели, и дверь за спиной закрывается сама. Ты унёс с собой только память о его маленькой ладони.'
+        : 'Ты вышел из подвала, но тихий плач всё ещё звучит за спиной. Дверь закрылась, а Пупс остался ждать кого-то более бережного.';
+    this.exitTrust.textContent = String(summary.trust);
+    this.exitNotes.textContent = `${summary.notesRead} / ${summary.notesTotal}`;
+    this.exitTime.textContent = formatTime(summary.elapsedSeconds);
+    this.hud.classList.add('hidden');
+    this.openDialog(this.exitScreen, byId<HTMLButtonElement>('btn-exit-again'), null);
+    document.body.classList.remove('is-playing');
+    this.setPointerVisible(false);
+  }
+
+  hideExit(): void {
+    this.exitOpen = false;
+    this.closeDialog(this.exitScreen);
+  }
+
+  get isExitOpen(): boolean {
+    return this.exitOpen;
+  }
+
   get isModalOpen(): boolean {
-    return this.noteOpen || this.helpOpen || this.pauseOpen || this.endingOpen;
+    return this.noteOpen || this.helpOpen || this.pauseOpen || this.endingOpen || this.exitOpen;
   }
 
   // ───────────── HUD updates ─────────────
@@ -633,12 +669,21 @@ export class Hud {
   }
 
   /** Debug helper used by tests. */
-  getStateForTests(): { noteOpen: boolean; helpOpen: boolean; pauseOpen: boolean; endingOpen: boolean; prompt: string; photoOpen: boolean } {
+  getStateForTests(): {
+    noteOpen: boolean;
+    helpOpen: boolean;
+    pauseOpen: boolean;
+    endingOpen: boolean;
+    exitOpen: boolean;
+    prompt: string;
+    photoOpen: boolean;
+  } {
     return {
       noteOpen: this.noteOpen,
       helpOpen: this.helpOpen,
       pauseOpen: this.pauseOpen,
       endingOpen: this.endingOpen,
+      exitOpen: this.exitOpen,
       prompt: this.lastPrompt,
       photoOpen: this.photoOpen,
     };

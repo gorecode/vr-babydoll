@@ -1,190 +1,75 @@
 import {
-  CapsuleGeometry,
-  CanvasTexture,
-  Color,
-  CylinderGeometry,
+  Bone,
+  Euler,
   Group,
   Matrix4,
   Mesh,
-  MeshPhysicalMaterial,
   MeshStandardMaterial,
   Object3D,
   Quaternion,
-  SphereGeometry,
   Vector3,
 } from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 export type HandSide = 'L' | 'R';
 
-interface FingerDef {
-  name: string;
-  x: number;
-  z: number;
-  radius: number;
-  lengths: [number, number, number];
-  restCurl: [number, number, number];
-  gripCurl: [number, number, number];
-  spread: number;
+export interface HandsAsset {
+  scene: Object3D;
 }
 
-interface FingerChain {
-  def: FingerDef;
-  joints: [Object3D, Object3D, Object3D];
+const FINGER_NAMES = ['index', 'middle', 'ring', 'pinky'] as const;
+const FAN_SIGN: Record<string, number> = { index: -1, middle: -0.15, ring: 0.45, pinky: 1 };
+const CURL_GAIN: [number, number, number] = [1.0, 1.22, 0.85];
+
+/** Load the rigged hands GLB built by tools/blender/build_hands.py. */
+export async function loadHandsAsset(url: string): Promise<HandsAsset> {
+  const gltf = await new GLTFLoader().loadAsync(url);
+  const scene = gltf.scene;
+  scene.traverse((object) => {
+    const mesh = object as Mesh;
+    if (!mesh.isMesh) return;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.frustumCulled = false;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of materials) {
+      const mat = material as MeshStandardMaterial;
+      if (!mat || !mat.isMeshStandardMaterial) continue;
+      mat.envMapIntensity = 0.6;
+      if (mat.name === 'Hands_Skin_Mat') {
+        mat.emissive.setHex(0x2a1810);
+        mat.emissiveIntensity = 0.30;
+      } else if (mat.name === 'Hands_Nail_Mat') {
+        mat.emissive.setHex(0x1a0d0a);
+        mat.emissiveIntensity = 0.25;
+      } else {
+        mat.emissive.setHex(0x14120d);
+        mat.emissiveIntensity = 0.45;
+      }
+      mat.needsUpdate = true;
+    }
+  });
+  return { scene };
 }
 
-let sharedMaterials: {
-  skin: MeshPhysicalMaterial;
-  nail: MeshStandardMaterial;
-  cuff: MeshStandardMaterial;
-  sleeve: MeshStandardMaterial;
-  seam: MeshStandardMaterial;
-} | null = null;
-
-function createBumpTexture(): CanvasTexture | null {
-  if (typeof document === 'undefined') return null;
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  const image = ctx.createImageData(size, size);
-  let seed = 1337;
-  const rnd = (): number => {
-    seed = (seed * 16807) % 2147483647;
-    return seed / 2147483647;
-  };
-  for (let i = 0; i < size * size; i += 1) {
-    const v = 118 + Math.floor(rnd() * 34) + Math.floor(rnd() * 16);
-    image.data[i * 4] = v;
-    image.data[i * 4 + 1] = v;
-    image.data[i * 4 + 2] = v;
-    image.data[i * 4 + 3] = 255;
-  }
-  ctx.putImageData(image, 0, 0);
-  // a few fine crease lines for skin detail
-  ctx.strokeStyle = 'rgba(70,70,70,0.35)';
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 26; i += 1) {
-    ctx.beginPath();
-    const x = rnd() * size;
-    const y = rnd() * size;
-    ctx.moveTo(x, y);
-    ctx.quadraticCurveTo(x + (rnd() - 0.5) * 40, y + rnd() * 18, x + (rnd() - 0.5) * 50, y + rnd() * 26);
-    ctx.stroke();
-  }
-  const tex = new CanvasTexture(canvas);
-  tex.wrapS = tex.wrapT = 1000;
-  tex.repeat.set(2, 2);
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function getMaterials() {
-  if (sharedMaterials) return sharedMaterials;
-  const bumpMap = createBumpTexture();
-  const skin = new MeshPhysicalMaterial({
-    color: new Color(0xd2a083),
-    roughness: 0.52,
-    metalness: 0,
-    clearcoat: 0.16,
-    clearcoatRoughness: 0.55,
-    sheen: 0.35,
-    sheenColor: new Color(0xffb49b),
-    sheenRoughness: 0.65,
-    emissive: new Color(0x2c1a12),
-    emissiveIntensity: 0.48,
-    bumpMap: bumpMap ?? undefined,
-    bumpScale: 0.0012,
-  });
-  const nail = new MeshStandardMaterial({
-    color: new Color(0xe9c4b0),
-    roughness: 0.3,
-    metalness: 0,
-    emissive: new Color(0x2a1b16),
-    emissiveIntensity: 0.25,
-  });
-  const cuff = new MeshStandardMaterial({
-    color: new Color(0x645a47),
-    roughness: 0.96,
-    metalness: 0,
-    emissive: new Color(0x14120d),
-    emissiveIntensity: 0.5,
-  });
-  const sleeve = new MeshStandardMaterial({
-    color: new Color(0x504a3c),
-    roughness: 0.94,
-    metalness: 0,
-    emissive: new Color(0x14120d),
-    emissiveIntensity: 0.5,
-  });
-  const seam = new MeshStandardMaterial({
-    color: new Color(0x8a5f49),
-    roughness: 0.75,
-  });
-  sharedMaterials = { skin, nail, cuff, sleeve, seam };
-  return sharedMaterials;
-}
-
-const FINGER_SPECS: Array<Omit<FingerDef, 'x' | 'spread'>> = [
-  {
-    name: 'index',
-    z: 0.084,
-    radius: 0.0088,
-    lengths: [0.036, 0.024, 0.02],
-    restCurl: [0.22, 0.3, 0.2],
-    gripCurl: [1.1, 1.35, 0.95],
-  },
-  {
-    name: 'middle',
-    z: 0.091,
-    radius: 0.0092,
-    lengths: [0.041, 0.027, 0.021],
-    restCurl: [0.24, 0.32, 0.22],
-    gripCurl: [1.16, 1.4, 0.98],
-  },
-  {
-    name: 'ring',
-    z: 0.088,
-    radius: 0.0087,
-    lengths: [0.038, 0.025, 0.02],
-    restCurl: [0.28, 0.36, 0.24],
-    gripCurl: [1.22, 1.44, 1.0],
-  },
-  {
-    name: 'pinky',
-    z: 0.08,
-    radius: 0.0078,
-    lengths: [0.029, 0.019, 0.017],
-    restCurl: [0.32, 0.4, 0.26],
-    gripCurl: [1.26, 1.46, 1.0],
-  },
-];
-
-function makeCapsule(radius: number, length: number, material: MeshStandardMaterial | MeshPhysicalMaterial): Mesh {
-  const geo = new CapsuleGeometry(radius, Math.max(0.004, length - radius * 1.3), 5, 12);
-  const mesh = new Mesh(geo, material);
-  mesh.rotation.x = Math.PI / 2;
-  mesh.position.z = length / 2;
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
-}
+const _deltaEuler = new Euler();
+const _deltaQuat = new Quaternion();
 
 /**
- * A hand-built, articulated 3D hand. The wrist sits at the group origin, the
- * fingers extend along local +Z, the back of the hand faces local +Y and the
- * thumb sits on local +X for a right hand (mirrored for the left).
+ * Rigged first-person hand driven by the bones in hands.glb. The wrist sits at
+ * the group origin, fingers extend along local +Z, the back of the hand faces
+ * local +Y and the thumb sits on local +X for a right hand (mirrored for left).
  */
 export class HandRig {
   readonly root = new Group();
   readonly side: HandSide;
+  assetLoaded = false;
+
   private readonly sideSign: number;
-  private readonly fingers: FingerChain[] = [];
-  private readonly thumbJoints: [Object3D, Object3D, Object3D];
-  private readonly wrist: Object3D;
-  private readonly fingerRoots: Object3D[] = [];
+  private readonly fingerBones: Record<string, [Bone, Bone, Bone]> = {};
+  private thumbBones: [Bone, Bone, Bone] | null = null;
+  private readonly restQuats = new Map<Bone, Quaternion>();
   private curl = 0.18;
   private targetCurl = 0.18;
   private spread = 1;
@@ -196,129 +81,57 @@ export class HandRig {
     this.sideSign = side === 'R' ? 1 : -1;
     this.root.name = `Hand_${side}`;
     this.root.scale.setScalar(0.94);
-    const mats = getMaterials();
+  }
 
-    this.root.add(buildSleeve(this.sideSign, mats));
-    this.wrist = buildWrist(this.sideSign, mats);
-    this.root.add(this.wrist);
+  /** Instantiate this side from the shared GLB template. */
+  attachAsset(asset: HandsAsset): boolean {
+    const clone = cloneSkeleton(asset.scene);
+    const rigName = `Hand_${this.side}_Rig`;
+    const rigNode = clone.getObjectByName(rigName);
+    if (!rigNode) return false;
+    // Detach the armature subtree from the copied scene and add it to our root.
+    if (rigNode.parent) rigNode.parent.remove(rigNode);
+    rigNode.position.set(0, 0, 0);
+    rigNode.quaternion.identity();
+    rigNode.scale.set(1, 1, 1);
+    rigNode.updateMatrixWorld(true);
+    this.root.add(rigNode);
 
-    // — palm —
-    const palm = new Mesh(new RoundedBoxGeometry(0.083, 0.027, 0.094, 5, 0.013), mats.skin);
-    palm.position.set(this.sideSign * 0.002, 0.002, 0.05);
-    palm.castShadow = true;
-    palm.receiveShadow = true;
-    this.wrist.add(palm);
-
-    const thenar = new Mesh(new SphereGeometry(0.022, 18, 14), mats.skin);
-    thenar.scale.set(1.15, 0.8, 1.25);
-    thenar.position.set(this.sideSign * 0.031, -0.006, 0.032);
-    thenar.castShadow = true;
-    this.wrist.add(thenar);
-
-    const hypothenar = new Mesh(new SphereGeometry(0.02, 16, 12), mats.skin);
-    hypothenar.scale.set(1.0, 0.78, 1.35);
-    hypothenar.position.set(-this.sideSign * 0.029, -0.004, 0.045);
-    this.wrist.add(hypothenar);
-
-    // tendons / knuckle ridge on the back of the hand (subtle)
-    for (let i = 0; i < 4; i += 1) {
-      const knuckle = new Mesh(new SphereGeometry(0.0115, 12, 10), mats.skin);
-      knuckle.scale.set(1.05, 0.78, 1.0);
-      knuckle.position.set(this.sideSign * (0.03 - i * 0.021), 0.011, 0.092);
-      knuckle.castShadow = true;
-      this.wrist.add(knuckle);
-    }
-
-    // — four fingers —
-    for (let i = 0; i < FINGER_SPECS.length; i += 1) {
-      const spec = FINGER_SPECS[i];
-      const def: FingerDef = {
-        ...spec,
-        x: this.sideSign * (0.03 - i * 0.021),
-        spread: this.sideSign * (1.5 - i) * 0.045,
-      };
-      const chain = this.buildFinger(def, 0.092, 0, mats);
-      this.fingers.push(chain);
-      this.fingerRoots.push(chain.joints[0]);
-      this.wrist.add(chain.joints[0]);
-    }
-
-    // — thumb —
-    this.thumbJoints = this.buildThumb(mats);
-    this.wrist.add(this.thumbJoints[0]);
-
-    // Keep the first-person hands readable in dim corners: they receive the
-    // scene lights directly without sampling the spotlight shadow map.
-    this.root.traverse((obj) => {
-      const mesh = obj as Mesh;
-      if (mesh.isMesh) {
-        mesh.castShadow = false;
-        mesh.receiveShadow = false;
+    const bones = new Map<string, Bone>();
+    rigNode.traverse((object) => {
+      if ((object as Bone).isBone) {
+        bones.set(object.name, object as Bone);
+        this.restQuats.set(object as Bone, (object as Bone).quaternion.clone());
       }
     });
 
-    this.applyCurl();
-  }
-
-  private buildFinger(def: FingerDef, baseY: number, baseZ: number, mats: ReturnType<typeof getMaterials>): FingerChain {
-    let parent: Object3D = this.wrist;
-    const joints: Object3D[] = [];
-    for (let j = 0; j < 3; j += 1) {
-      const joint = new Object3D();
-      joint.name = `${def.name}_${j}`;
-      if (j === 0) {
-        joint.position.set(def.x, baseY, def.z);
+    const suffix = `_${this.side}`;
+    let allFound = true;
+    for (const name of FINGER_NAMES) {
+      const chain: Bone[] = [];
+      for (let j = 1; j <= 3; j += 1) {
+        const bone = bones.get(`${name}_0${j}${suffix}`);
+        if (bone) chain.push(bone);
+      }
+      if (chain.length === 3) {
+        this.fingerBones[name] = chain as [Bone, Bone, Bone];
       } else {
-        joint.position.set(0, 0, def.lengths[j - 1]);
+        allFound = false;
       }
-      const radius = def.radius * (1 - j * 0.11);
-      const mesh = makeCapsule(radius, def.lengths[j], mats.skin);
-      joint.add(mesh);
-      // knuckle bulge
-      const knuckle = new Mesh(new SphereGeometry(radius * 1.08, 10, 8), mats.skin);
-      knuckle.scale.set(1.05, 1.0, 0.95);
-      knuckle.castShadow = true;
-      joint.add(knuckle);
-      if (j === 2) {
-        const nail = new Mesh(new RoundedBoxGeometry(radius * 1.25, 0.0024, def.lengths[j] * 0.58, 3, 0.001), mats.nail);
-        nail.position.set(0, radius * 0.88, def.lengths[j] * 0.68);
-        joint.add(nail);
-      }
-      parent.add(joint);
-      joints.push(joint);
-      parent = joint;
     }
-    return { def, joints: joints as [Object3D, Object3D, Object3D] };
-  }
-
-  private buildThumb(mats: ReturnType<typeof getMaterials>): [Object3D, Object3D, Object3D] {
-    const s = this.sideSign;
-    const base = new Object3D();
-    base.name = 'thumb_0';
-    base.position.set(s * 0.033, -0.005, 0.026);
-    const lengths: [number, number, number] = [0.031, 0.027, 0.022];
-    const radii: [number, number, number] = [0.0112, 0.0102, 0.0092];
-    const joints: Object3D[] = [];
-    let parent: Object3D = base;
-    for (let j = 0; j < 3; j += 1) {
-      const joint = j === 0 ? base : new Object3D();
-      joint.name = `thumb_${j}`;
-      if (j > 0) joint.position.set(0, 0, lengths[j - 1]);
-      const mesh = makeCapsule(radii[j], lengths[j], mats.skin);
-      joint.add(mesh);
-      const knuckle = new Mesh(new SphereGeometry(radii[j] * 1.08, 10, 8), mats.skin);
-      knuckle.castShadow = true;
-      joint.add(knuckle);
-      if (j === 2) {
-        const nail = new Mesh(new RoundedBoxGeometry(radii[j] * 1.3, 0.0024, lengths[j] * 0.56, 3, 0.001), mats.nail);
-        nail.position.set(0, radii[j] * 0.88, lengths[j] * 0.7);
-        joint.add(nail);
-      }
-      if (j > 0) parent.add(joint);
-      joints.push(joint);
-      parent = joint;
+    const thumb: Bone[] = [];
+    for (let j = 1; j <= 3; j += 1) {
+      const bone = bones.get(`thumb_0${j}${suffix}`);
+      if (bone) thumb.push(bone);
     }
-    return joints as [Object3D, Object3D, Object3D];
+    if (thumb.length === 3) {
+      this.thumbBones = thumb as [Bone, Bone, Bone];
+    } else {
+      allFound = false;
+    }
+    this.assetLoaded = allFound;
+    this.applyCurl();
+    return allFound;
   }
 
   setCurl(amount: number, spread = 1): void {
@@ -342,86 +155,39 @@ export class HandRig {
     this.applyCurl();
   }
 
+  private applyJoint(bone: Bone, rx: number, ry: number, rz: number): void {
+    const rest = this.restQuats.get(bone);
+    _deltaEuler.set(rx, ry, rz, 'XYZ');
+    _deltaQuat.setFromEuler(_deltaEuler);
+    if (rest) bone.quaternion.copy(rest).multiply(_deltaQuat);
+    else bone.quaternion.copy(_deltaQuat);
+  }
+
   private applyCurl(): void {
     const c = this.curl;
-    for (let i = 0; i < this.fingers.length; i += 1) {
-      const { def, joints } = this.fingers[i];
-      const idle = Math.sin(this.time * 1.7 + i * 1.3) * 0.018;
+    for (let i = 0; i < FINGER_NAMES.length; i += 1) {
+      const name = FINGER_NAMES[i];
+      const chain = this.fingerBones[name];
+      if (!chain) continue;
       const point = this.poseAmount * (i === 0 ? 1 : 0.55);
       const localCurl = i === 0 ? c * (1 - point) : Math.min(1, c + point);
+      const idle = Math.sin(this.time * 1.7 + i * 1.3) * 0.018;
+      const fan = (FAN_SIGN[name] ?? 0) * 0.085 * this.spread * (1 - localCurl * 0.75);
       for (let j = 0; j < 3; j += 1) {
-        const rest = def.restCurl[j];
-        const grip = def.gripCurl[j];
-        joints[j].rotation.x = rest + (grip - rest) * localCurl + idle * (j + 1) * 0.5;
+        const bend = localCurl * CURL_GAIN[j] + idle * (j + 1) * 0.5;
+        this.applyJoint(chain[j], bend, 0, j === 0 ? fan : 0);
       }
-      joints[0].rotation.y = def.spread * this.spread * (1 - localCurl * 0.85);
-      joints[0].rotation.z = this.sideSign * 0.02 * (1.5 - i);
     }
-    const [t0, t1, t2] = this.thumbJoints;
-    const idleT = Math.sin(this.time * 1.3 + 0.7) * 0.02;
-    t0.rotation.y = this.sideSign * (0.86 - c * 0.62);
-    t0.rotation.x = 0.32 + c * 0.35 + idleT;
-    t0.rotation.z = -this.sideSign * 0.3;
-    t1.rotation.x = 0.18 + c * 0.55;
-    t2.rotation.x = 0.22 + c * 0.45;
+    const thumb = this.thumbBones;
+    if (thumb) {
+      void this.sideSign;
+      const idleT = Math.sin(this.time * 1.3 + 0.7) * 0.02;
+      const t = c;
+      this.applyJoint(thumb[0], 0.18 + t * 0.38 + idleT, 0, 0);
+      this.applyJoint(thumb[1], 0.12 + t * 0.62, 0, 0);
+      this.applyJoint(thumb[2], 0.10 + t * 0.52, 0, 0);
+    }
   }
-}
-
-function buildWrist(sideSign: number, mats: ReturnType<typeof getMaterials>): Group {
-  const wrist = new Group();
-  wrist.name = 'wrist';
-  const stump = new Mesh(new CapsuleGeometry(0.025, 0.04, 5, 14), mats.skin);
-  stump.rotation.x = Math.PI / 2;
-  stump.scale.set(1.32, 0.84, 1);
-  stump.position.set(0, 0, -0.012);
-  stump.castShadow = true;
-  wrist.add(stump);
-  // subtle wrist crease
-  const crease = new Mesh(new CylinderGeometry(0.028, 0.028, 0.003, 18), mats.seam);
-  crease.rotation.x = Math.PI / 2;
-  crease.scale.set(1.36, 1, 0.86);
-  crease.position.set(0, 0, 0.008);
-  crease.visible = false; // keep silhouette clean; can be enabled for extreme close-ups
-  void sideSign;
-  return wrist;
-}
-
-function buildSleeve(sideSign: number, mats: ReturnType<typeof getMaterials>): Group {
-  const sleeve = new Group();
-  sleeve.name = 'sleeve';
-  // ribbed cuff
-  const cuff = new Mesh(new CylinderGeometry(0.038, 0.037, 0.042, 20, 1, true), mats.cuff);
-  cuff.rotation.x = Math.PI / 2;
-  cuff.position.set(0, 0, -0.035);
-  cuff.scale.set(1.16, 1, 0.82);
-  cuff.castShadow = true;
-  cuff.receiveShadow = true;
-  sleeve.add(cuff);
-  const cuffRim = new Mesh(new CylinderGeometry(0.0345, 0.0345, 0.046, 20, 1, true), mats.cuff);
-  cuffRim.rotation.x = Math.PI / 2;
-  cuffRim.position.set(0, 0, -0.034);
-  cuffRim.scale.set(1.2, 1, 0.87);
-  sleeve.add(cuffRim);
-
-  // jacket forearm: a short, tapered silhouette so it never dominates the view
-  const arm = new Mesh(new CylinderGeometry(0.031, 0.048, 0.145, 20, 3, true), mats.sleeve);
-  arm.rotation.x = Math.PI / 2;
-  arm.position.set(0, 0, -0.108);
-  arm.scale.set(1.1, 1, 0.86);
-  arm.castShadow = true;
-  arm.receiveShadow = true;
-  sleeve.add(arm);
-  const cap = new Mesh(new SphereGeometry(0.047, 16, 12), mats.sleeve);
-  cap.scale.set(1.1, 0.86, 0.32);
-  cap.position.set(0, 0, -0.178);
-  sleeve.add(cap);
-  const elbowRim = new Mesh(new CylinderGeometry(0.047, 0.05, 0.018, 20, 1, true), mats.cuff);
-  elbowRim.rotation.x = Math.PI / 2;
-  elbowRim.position.set(0, 0, -0.166);
-  elbowRim.scale.set(1.1, 1, 0.86);
-  sleeve.add(elbowRim);
-  void sideSign;
-  return sleeve;
 }
 
 const _f = new Vector3();
