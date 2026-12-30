@@ -2031,3 +2031,227 @@ body.touch-mode .epilogue-hint {
   font-size: 0.78rem;
   padding: 7px 10px;
 }
+
+/* ─────────────────────────── Chapter II: night shift ─────────────────────────── */
+
+body.night-mode #onboarding-hint,
+body.night-mode #btn-hand-mode,
+body.night-mode .objective-dots,
+body.night-mode #btn-radio-text,
+body.night-mode #epilogue-hint,
+body.night-mode .controls-ribbon {
+  display: none !important;
+}
+
+body.night-mode #sleep-card {
+  display: none !important;
+}
+
+.night-false {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  pointer-events: none;
+  text-align: center;
+  background: radial-gradient(ellipse at 50% 46%, rgba(16, 14, 10, 0.72) 0%, rgba(6, 7, 5, 0.9) 74%);
+  padding: 24px;
+}
+
+.night-false-title {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: clamp(2rem, 5vw, 3.6rem);
+  letter-spacing: 0.04em;
+  color: var(--paper);
+  text-shadow: 0 2px 22px rgba(0, 0, 0, 0.8);
+}
+
+.night-false-line {
+  min-height: 1.4em;
+  font-family: var(--font-body);
+  font-size: clamp(1rem, 2vw, 1.35rem);
+  color: var(--red-hot);
+  letter-spacing: 0.02em;
+}
+
+.night-false-line::after {
+  content: '▌';
+  margin-left: 2px;
+  color: rgba(238, 227, 202, 0.55);
+  animation: night-caret 0.9s steps(2, end) infinite;
+}
+
+@keyframes night-caret {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+.night-alert {
+  position: absolute;
+  z-index: 8;
+  top: clamp(88px, 16vh, 150px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(92vw, 560px);
+  padding: 14px 22px 16px;
+  text-align: center;
+  background: rgba(16, 6, 5, 0.88);
+  border: 1px solid rgba(210, 77, 55, 0.65);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+#night-alert-text {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: clamp(1.25rem, 2.8vw, 2rem);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #f5e6cc;
+}
+
+.night-alert-bar {
+  margin-top: 10px;
+  height: 8px;
+  background: rgba(238, 227, 202, 0.18);
+  overflow: hidden;
+}
+
+.night-alert-bar span {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, var(--red-hot), var(--amber));
+  transition: width 80ms linear;
+}
+
+.night-subtitle {
+  position: absolute;
+  z-index: 7;
+  left: 50%;
+  bottom: clamp(104px, 17vh, 168px);
+  transform: translateX(-50%);
+  width: min(92vw, 760px);
+  padding: 9px 18px;
+  text-align: center;
+  font-family: var(--font-body);
+  font-size: clamp(0.95rem, 1.8vw, 1.18rem);
+  line-height: 1.45;
+  color: #f5ebd6;
+  background: rgba(8, 9, 7, 0.72);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+
+.night-inventory {
+  position: absolute;
+  z-index: 7;
+  top: clamp(72px, 12vh, 110px);
+  right: clamp(12px, 2vw, 26px);
+  padding: 7px 12px;
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #edbb76;
+  background: rgba(10, 10, 8, 0.78);
+  border-left: 2px solid var(--amber);
+  pointer-events: none;
+}
+
+.night-actions {
+  position: absolute;
+  z-index: 9;
+  right: clamp(12px, 2.2vw, 28px);
+  bottom: clamp(74px, 12vh, 112px);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  max-width: min(92vw, 560px);
+  pointer-events: auto;
+}
+
+.night-action-btn {
+  min-width: 48px;
+  min-height: 48px;
+  padding: 12px 18px;
+  border: 1px solid rgba(215, 160, 90, 0.75);
+  background: rgba(12, 12, 10, 0.88);
+  color: #f5e7cc;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 0.82rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
+}
+
+.night-action-btn:hover,
+.night-action-btn:focus-visible {
+  background: rgba(181, 58, 42, 0.88);
+  border-color: #f3d7b0;
+  outline: 2px solid #f3d7b0;
+  outline-offset: 2px;
+}
+
+body.touch-mode .night-actions {
+  right: 12px;
+  bottom: 86px;
+}
+
+body.photo-mode .night-false,
+body.photo-mode .night-alert,
+body.photo-mode .night-subtitle,
+body.photo-mode .night-inventory,
+body.photo-mode .night-actions,
+body.xr-active .night-actions {
+  display: none !important;
+}
+
+.night-receipt-paper {
+  max-width: min(92vw, 560px);
+}
+
+.night-receipt-text {
+  margin: 14px 0 4px;
+  padding: 14px 16px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: clamp(0.78rem, 1.7vw, 0.94rem);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: #25241f;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(243, 237, 220, 0.96) 0,
+    rgba(243, 237, 220, 0.96) 25px,
+    rgba(214, 205, 184, 0.55) 26px
+  );
+  border: 1px solid rgba(90, 82, 64, 0.35);
+}
+
+.exit-night-summary {
+  margin-top: 10px;
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--amber);
+}
+
+.help-night-note {
+  margin: 18px auto 0;
+  max-width: 920px;
+  padding: 12px 16px;
+  border-left: 3px solid var(--amber);
+  background: rgba(215, 160, 90, 0.08);
+  color: var(--paper-dim);
+  font-size: 0.85rem;
+  line-height: 1.55;
+}
