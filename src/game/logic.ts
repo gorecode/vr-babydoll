@@ -569,7 +569,6 @@ export class GameProgress {
   }
 }
 
-
 /**
  * Deterministic, safe nostalgic child's drawing shared by the 3D paper texture
  * and the close-up modal. Draws in a 320×400 logical space scaled to the canvas.
@@ -736,4 +735,211 @@ export function paintChildDrawing(ctx: CanvasRenderingContext2D, width: number, 
   ctx.lineTo(104, 188);
   ctx.stroke();
   ctx.restore();
+}
+
+// ─────────────────────────── life, gaze & tuck helpers ───────────────────────────
+
+export interface GazeAngles {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/**
+ * Convert a camera direction expressed in the doll's root space into subtle
+ * head-tilt angles. The doll's face looks along local +Y and the top of the
+ * head points toward local -Z (docs/CONTRACTS.md §1), so pitch is rotation
+ * around X, yaw/turn around Z and a tiny sympathetic roll around Y.
+ */
+export function computeGazeAngles(x: number, y: number, z: number, out: GazeAngles = { x: 0, y: 0, z: 0 }): GazeAngles {
+  const len = Math.hypot(x, y, z);
+  if (len < 1e-4) {
+    out.x = 0;
+    out.y = 0;
+    out.z = 0;
+    return out;
+  }
+  const nx = x / len;
+  const ny = y / len;
+  const nz = z / len;
+  out.x = clamp(Math.atan2(nz, Math.max(0.2, ny)), -0.34, 0.34);
+  out.y = clamp(nx * 0.16, -0.12, 0.12);
+  out.z = clamp(-Math.atan2(nx, Math.max(0.2, ny)), -0.42, 0.42);
+  return out;
+}
+
+export interface CarrySwayPose {
+  bounce: number;
+  torso: number;
+  armL: number;
+  armR: number;
+  legL: number;
+  legR: number;
+}
+
+const SWAY_ZERO: Readonly<CarrySwayPose> = { bounce: 0, torso: 0, armL: 0, armR: 0, legL: 0, legR: 0 };
+
+/** Small, physically plausible limb sway for a doll carried while walking. */
+export function computeCarrySway(phase: number, amount: number, out: CarrySwayPose = { ...SWAY_ZERO }): CarrySwayPose {
+  const a = clamp(amount, 0, 1);
+  if (a <= 1e-4) {
+    out.bounce = 0;
+    out.torso = 0;
+    out.armL = 0;
+    out.armR = 0;
+    out.legL = 0;
+    out.legR = 0;
+    return out;
+  }
+  const swing = Math.sin(phase);
+  const step = Math.abs(swing);
+  out.bounce = -0.0065 * a * step;
+  out.torso = Math.sin(phase * 2) * 0.012 * a;
+  out.armL = swing * 0.085 * a;
+  out.armR = -swing * 0.085 * a;
+  out.legL = -swing * 0.06 * a;
+  out.legR = swing * 0.06 * a;
+  return out;
+}
+
+/** Smooth 0→1→0 envelope for short procedural life reactions. */
+export function reactionEnvelope(t: number, duration: number): number {
+  if (duration <= 0) return 0;
+  const p = t / duration;
+  if (p <= 0 || p >= 1) return 0;
+  return Math.pow(Math.sin(p * Math.PI), 1.25);
+}
+
+export type LifeReactionKind = 'yawn' | 'murmur' | 'lamp';
+
+export interface LifeReactionContext {
+  asleep: boolean;
+  carried: boolean;
+  inCradle: boolean;
+  lullabyProgress: number;
+  /** Effective lamp brightness including flicker (0..~1.2). */
+  lampBrightness: number;
+}
+
+export const LIFE_REACTION_GAP = 1.6;
+export const YAWN_FIRST_DELAY = 8;
+export const MURMUR_FIRST_DELAY = 4.5;
+export const LAMP_REACT_COOLDOWN = 8;
+
+/**
+ * Deterministic scheduler for sparse ambient reactions. It uses elapsed game
+ * time and lamp levels only — no randomness — so unit tests can drive it with
+ * fixed dt steps. It returns at most one reaction per call and never while asleep.
+ */
+export class LifeReactions {
+  yawnCount = 0;
+  murmurCount = 0;
+  lampCount = 0;
+  private gap = 0;
+  private settledTime = 0;
+  private nextYawn = YAWN_FIRST_DELAY;
+  private cradleTime = 0;
+  private nextMurmur = MURMUR_FIRST_DELAY;
+  private lampCooldown = 0;
+  private lastLamp = 1;
+
+  reset(): void {
+    this.yawnCount = 0;
+    this.murmurCount = 0;
+    this.lampCount = 0;
+    this.gap = 0;
+    this.settledTime = 0;
+    this.nextYawn = YAWN_FIRST_DELAY;
+    this.cradleTime = 0;
+    this.nextMurmur = MURMUR_FIRST_DELAY;
+    this.lampCooldown = 0;
+    this.lastLamp = 1;
+  }
+
+  update(dt: number, ctx: LifeReactionContext): LifeReactionKind | null {
+    const step = clamp(dt, 0, 0.1);
+    this.gap = Math.max(0, this.gap - step);
+    this.lampCooldown = Math.max(0, this.lampCooldown - step);
+    const lamp = ctx.lampBrightness;
+    const lampDrop = (lamp < 0.74 && this.lastLamp >= 0.82) || (this.lastLamp - lamp > 0.24 && lamp < 0.9);
+    this.lastLamp = lamp;
+    if (ctx.asleep) return null;
+    if (this.gap > 0) return null;
+
+    if (lampDrop && this.lampCooldown <= 0) {
+      this.lampCooldown = LAMP_REACT_COOLDOWN;
+      this.gap = LIFE_REACTION_GAP;
+      this.lampCount += 1;
+      return 'lamp';
+    }
+
+    if (ctx.carried || ctx.inCradle) {
+      this.settledTime += step;
+      if (this.settledTime >= this.nextYawn) {
+        this.settledTime = 0;
+        this.yawnCount += 1;
+        this.nextYawn = 15 + (this.yawnCount % 3) * 3;
+        this.gap = LIFE_REACTION_GAP;
+        return 'yawn';
+      }
+    } else {
+      this.settledTime = Math.max(0, this.settledTime - step * 0.5);
+    }
+
+    if (ctx.inCradle && !ctx.carried) {
+      this.cradleTime += step;
+      if (this.cradleTime >= this.nextMurmur && ctx.lullabyProgress < 0.98) {
+        this.cradleTime = 0;
+        this.murmurCount += 1;
+        this.nextMurmur = 6.5 + (this.murmurCount % 3) * 2;
+        this.gap = LIFE_REACTION_GAP;
+        return 'murmur';
+      }
+    } else {
+      this.cradleTime = 0;
+    }
+    return null;
+  }
+}
+
+export const TUCK_SECONDS = 1.35;
+
+/**
+ * Pure tuck/blanket ritual state. Tucking is allowed once asleep in the cradle,
+ * works during the ending countdown and is repeatable in the epilogue without
+ * granting any reward (no farming).
+ */
+export class TuckRitual {
+  covered = false;
+  progress = 0;
+  count = 0;
+  pulse = 0;
+
+  request(asleep: boolean, inCradle = true): boolean {
+    if (!asleep || !inCradle) return false;
+    this.count += 1;
+    this.covered = true;
+    if (this.progress <= 0) this.progress = 0.001;
+    this.pulse = 1;
+    return true;
+  }
+
+  update(dt: number, asleep: boolean): void {
+    if (!asleep) {
+      this.reset();
+      return;
+    }
+    const step = clamp(dt, 0, 0.1);
+    if (this.covered && this.progress < 1) {
+      this.progress = Math.min(1, this.progress + step / TUCK_SECONDS);
+    }
+    this.pulse = Math.max(0, this.pulse - step * 1.6);
+  }
+
+  reset(): void {
+    this.covered = false;
+    this.progress = 0;
+    this.count = 0;
+    this.pulse = 0;
+  }
 }
