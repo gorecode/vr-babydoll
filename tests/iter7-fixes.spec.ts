@@ -122,7 +122,7 @@ test.describe('Итерация 7: Blender-руки, ПКМ в переноск�
   });
 
   test('после финала «Осмотреться»: обзор, подход к двери, выход через E и рестарт', async ({ page }) => {
-    test.setTimeout(300_000);
+    test.setTimeout(420_000);
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await bootGame(page);

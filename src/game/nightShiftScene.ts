@@ -1193,7 +1193,7 @@ export class NightShiftScene {
   }
 
   private updatePortal(snapshot: NightShiftSnapshot, time: number): void {
-    const showLanding = snapshot.stage === 'landing' || snapshot.stage === 'done';
+    const showLanding = (snapshot.stage === 'landing' || snapshot.stage === 'done') && !snapshot.peepholePending;
     this.portalGroup.visible = showLanding;
     this.warmGroup.visible = showLanding && this.variant === 'warm';
     this.bitterGroup.visible = showLanding && this.variant === 'bitter';

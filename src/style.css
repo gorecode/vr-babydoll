@@ -2255,3 +2255,322 @@ body.xr-active .night-actions {
   font-size: 0.85rem;
   line-height: 1.55;
 }
+
+/* ─────────────────────────── Chapter III: peephole ─────────────────────────── */
+
+.hud-top {
+  z-index: 12;
+}
+
+.peephole-view {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(132px, 19vh, 172px) 16px clamp(150px, 22vh, 192px);
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 48%, rgba(13, 13, 10, 0.5), rgba(4, 5, 4, 0.82) 78%);
+}
+
+.peephole-frame {
+  position: relative;
+  width: min(64vw, 760px, calc((100vh - 330px) * 4 / 3));
+  max-width: 92vw;
+  aspect-ratio: 4 / 3;
+  background: #050504;
+  border: 2px solid rgba(238, 227, 202, 0.32);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+
+.peephole-frame canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: auto;
+}
+
+.peephole-scanlines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.14) 0,
+    rgba(0, 0, 0, 0.14) 2px,
+    transparent 2px,
+    transparent 4px
+  );
+  mix-blend-mode: multiply;
+}
+
+.peephole-osd {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  z-index: 2;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: clamp(1rem, 2vw, 1.3rem);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #f6efd8;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+.peephole-osd-top {
+  top: 12px;
+}
+
+.peephole-rec {
+  color: #c94836;
+  font-size: 0.72em;
+}
+
+.peephole-announcement {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  padding: 8px 14px;
+  background: rgba(10, 10, 8, 0.78);
+  border-top: 1px solid rgba(238, 227, 202, 0.25);
+  color: #e9dfc5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: clamp(0.68rem, 1.4vw, 0.88rem);
+  letter-spacing: 0.09em;
+  text-align: center;
+}
+
+.peephole-mirror {
+  position: absolute;
+  z-index: 6;
+  left: clamp(12px, 2vw, 26px);
+  bottom: clamp(110px, 18vh, 170px);
+  width: min(230px, 28vw);
+  pointer-events: none;
+  filter: drop-shadow(0 12px 30px rgba(0, 0, 0, 0.65));
+}
+
+.peephole-mirror-frame {
+  padding: 6px;
+  background: linear-gradient(135deg, #6f7669, #363b33);
+  border-radius: 18px;
+  aspect-ratio: 4 / 3;
+}
+
+.peephole-mirror-frame canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 13px;
+  background: #0c0f0d;
+}
+
+.peephole-mirror-label {
+  margin-top: 5px;
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: 0.68rem;
+  letter-spacing: 0.16em;
+  color: #edbb76;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+}
+
+.peephole-photo {
+  position: absolute;
+  inset: 0;
+  z-index: 42;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #050504;
+  pointer-events: none;
+}
+
+.peephole-photo-card {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  height: min(78vh, 640px);
+  max-width: 88vw;
+  background: #e7e2d4;
+  box-shadow: 0 0 0 10px #ece7d9, 0 30px 80px rgba(0, 0, 0, 0.75);
+}
+
+.peephole-photo-card canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.peephole-photo-stamp {
+  position: absolute;
+  left: 50%;
+  top: 58%;
+  width: 86%;
+  transform: translate(-50%, -50%) rotate(-11deg);
+  padding: 10px 8px;
+  border: 6px solid #9f241c;
+  color: #9f241c;
+  background: rgba(236, 228, 212, 0.35);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(0.95rem, 2.7vw, 1.7rem);
+  letter-spacing: 0.08em;
+  line-height: 1.05;
+  text-align: center;
+  text-transform: uppercase;
+  text-shadow: 0 0 1px rgba(159, 36, 28, 0.4);
+}
+
+.peephole-reverse {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(16px, 4vh, 48px);
+  background: radial-gradient(ellipse at 50% 48%, rgba(18, 16, 12, 0.55), rgba(4, 5, 4, 0.88) 80%);
+  pointer-events: none;
+}
+
+.peephole-reverse-card {
+  position: relative;
+  width: min(78vw, 820px, calc((100vh - 120px) * 4 / 3));
+  max-width: 94vw;
+  aspect-ratio: 4 / 3;
+  border: 2px solid rgba(238, 227, 202, 0.3);
+  box-shadow: 0 26px 80px rgba(0, 0, 0, 0.72);
+  background: #0a0b09;
+}
+
+.peephole-reverse-card canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.peephole-exit-check {
+  position: absolute;
+  right: clamp(8px, 2vw, 22px);
+  bottom: clamp(8px, 2vw, 22px);
+  width: min(290px, 54%);
+  padding: 12px 16px 14px;
+  background: #f2ecd9;
+  color: #1f1d17;
+  border: 1px solid rgba(68, 60, 46, 0.45);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  transform: rotate(-1.4deg);
+}
+
+.peephole-exit-kicker {
+  margin-bottom: 6px;
+  color: #9b3325;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 0.66rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.peephole-exit-check p {
+  margin: 0;
+  font-size: clamp(0.7rem, 1.4vw, 0.86rem);
+  line-height: 1.55;
+}
+
+body.photo-mode .peephole-view,
+body.photo-mode .peephole-mirror,
+body.photo-mode .peephole-photo,
+body.photo-mode .peephole-reverse,
+body.xr-active .peephole-view,
+body.xr-active .peephole-mirror,
+body.xr-active .peephole-photo,
+body.xr-active .peephole-reverse {
+  display: none !important;
+}
+
+body.touch-mode .peephole-view {
+  padding: clamp(210px, 26vh, 240px) 10px clamp(200px, 27vh, 230px);
+}
+
+body.touch-mode .peephole-frame {
+  width: min(94vw, calc((100vh - 470px) * 4 / 3));
+}
+
+body.touch-mode .peephole-mirror {
+  left: 10px;
+  top: clamp(242px, 30vh, 270px);
+  bottom: auto;
+  width: min(145px, 38vw);
+}
+
+@media (max-height: 480px) {
+  .peephole-view {
+    padding: 54px 12px 76px;
+  }
+  .peephole-frame {
+    width: min(66vw, calc((100vh - 140px) * 4 / 3));
+  }
+  body.touch-mode .peephole-mirror {
+    width: min(120px, 22vw);
+    top: 86px;
+    bottom: auto;
+  }
+  .peephole-photo-card {
+    height: min(84vh, 360px);
+  }
+  .peephole-reverse-card {
+    width: min(66vw, calc((100vh - 70px) * 4 / 3));
+  }
+}
+
+
+.peephole-grab {
+  position: absolute;
+  inset: 0;
+  z-index: 41;
+  pointer-events: none;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 60%, rgba(8, 9, 7, 0) 30%, rgba(5, 6, 4, 0.5) 100%);
+}
+
+.peephole-grab-sleeve {
+  position: absolute;
+  left: -12vw;
+  bottom: -20vh;
+  width: 78vw;
+  height: 34vh;
+  background:
+    repeating-linear-gradient(95deg, rgba(20, 24, 14, 0.24) 0 5px, transparent 5px 13px),
+    linear-gradient(180deg, #434b31 0%, #2f3622 58%, #1a1e13 100%);
+  border-top: 2px solid rgba(160, 168, 128, 0.32);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.65);
+  transform: rotate(-16deg);
+  border-radius: 42px 60px 0 0;
+}
+
+.peephole-grab-cuff {
+  position: absolute;
+  left: 47vw;
+  bottom: 25vh;
+  width: 74px;
+  height: 112px;
+  border-radius: 48% 52% 50% 50%;
+  background: radial-gradient(ellipse at 50% 42%, #070806 0%, #070806 52%, #2c3321 56%, #4e5637 100%);
+  transform: rotate(-16deg);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6);
+}
+
+body.photo-mode .peephole-grab,
+body.xr-active .peephole-grab {
+  display: none !important;
+}
