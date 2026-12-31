@@ -10,6 +10,17 @@ import {
   RADIO,
   resolveExitEpilogue,
 } from '../game/logic';
+import {
+  HUSH_SECONDS,
+  NIGHT_ACTION_LABELS,
+  NIGHT_RECEIPT_TEXT,
+  NIGHT_STAGE_TITLES,
+  NightShiftSnapshot,
+  NightTarget,
+  PATROL_CHECK,
+  PATROL_WARN,
+  nightOutcomeCopy,
+} from '../game/nightShift';
 
 export type ToastTone = 'good' | 'bad' | 'info';
 export type QualityMode = 'high' | 'low';
@@ -34,6 +45,8 @@ export interface HudCallbacks {
   onRadioTranscript(): void;
   onPhotoHandsToggle(): void;
   onPhotoSave(): void;
+  onNightAction(target: NightTarget): void;
+  onNightReceiptClose(): void;
 }
 
 export interface EndingSummary {
@@ -108,6 +121,8 @@ export class Hud {
   private readonly trustFill = byId<HTMLDivElement>('trust-fill');
   private readonly trustBarWrap = byId<HTMLDivElement>('trust-bar-wrap');
   private readonly trustMood = byId<HTMLSpanElement>('trust-mood');
+  private readonly trustLabel = byId<HTMLSpanElement>('trust-label');
+  private readonly sleepLabel = byId<HTMLSpanElement>('sleep-label');
   private readonly notesCounter = byId<HTMLSpanElement>('notes-counter');
   private readonly sleepCard = byId<HTMLDivElement>('sleep-card');
   private readonly sleepValue = byId<HTMLSpanElement>('sleep-value');
@@ -173,6 +188,21 @@ export class Hud {
   private readonly onboardingHint = byId<HTMLElement>('onboarding-hint');
   private readonly btnOnboardingDismiss = byId<HTMLButtonElement>('btn-onboarding-dismiss');
   private readonly sleepBarWrap = byId<HTMLDivElement>('sleep-bar-wrap');
+  private readonly nightFalse = byId<HTMLDivElement>('night-false');
+  private readonly nightFalseLine = byId<HTMLDivElement>('night-false-line');
+  private readonly nightAlert = byId<HTMLDivElement>('night-alert');
+  private readonly nightAlertText = byId<HTMLDivElement>('night-alert-text');
+  private readonly nightAlertFill = byId<HTMLSpanElement>('night-alert-fill');
+  private readonly nightSubtitle = byId<HTMLDivElement>('night-subtitle');
+  private readonly nightInventory = byId<HTMLDivElement>('night-inventory');
+  private readonly nightActions = byId<HTMLDivElement>('night-actions');
+  private readonly nightReceiptModal = byId<HTMLDivElement>('night-receipt-modal');
+  private readonly nightReceiptText = byId<HTMLPreElement>('night-receipt-text');
+  private readonly btnNightReceiptClose = byId<HTMLButtonElement>('btn-night-receipt-close');
+  private readonly exitNightSummary = byId<HTMLParagraphElement>('exit-night-summary');
+  private nightMode = false;
+  private nightReceiptOpen = false;
+  private nightActionsKey = '';
 
   private readonly dotEls: HTMLSpanElement[] = [];
   private lastPrompt = '';
@@ -226,6 +256,7 @@ export class Hud {
     this.btnEndingAgain.addEventListener('click', () => this.cb.onRestart());
     byId('btn-ending-stay').addEventListener('click', () => this.cb.onEndingStay());
     byId('btn-exit-again').addEventListener('click', () => this.cb.onRestart());
+    this.btnNightReceiptClose.addEventListener('click', () => this.cb.onNightReceiptClose());
     this.btnNoteClose.addEventListener('click', () => this.cb.onNoteClose());
     this.btnDrawingClose.addEventListener('click', () => this.cb.onDrawingClose());
     this.btnRadioStop.addEventListener('click', () => this.cb.onRadioStop());
@@ -450,6 +481,161 @@ export class Hud {
     return this.pauseOpen;
   }
 
+  get isNightMode(): boolean {
+    return this.nightMode;
+  }
+
+  get isNightReceiptOpen(): boolean {
+    return this.nightReceiptOpen;
+  }
+
+  openNightReceipt(): void {
+    if (this.nightReceiptOpen) return;
+    this.nightReceiptOpen = true;
+    this.nightReceiptText.textContent = NIGHT_RECEIPT_TEXT;
+    this.openDialog(this.nightReceiptModal, this.btnNightReceiptClose, this.btnMenu);
+    this.setPointerVisible(false);
+  }
+
+  closeNightReceipt(): void {
+    if (!this.nightReceiptOpen) return;
+    this.nightReceiptOpen = false;
+    this.closeDialog(this.nightReceiptModal);
+  }
+
+  enterNightShift(): void {
+    this.nightMode = true;
+    document.body.classList.add('night-mode');
+    this.title.classList.add('hidden');
+    this.hud.classList.remove('hidden');
+    document.body.classList.remove('is-title');
+    document.body.classList.add('is-playing');
+    this.hideEnding();
+    this.hideExit();
+    this.hideDrawing();
+    this.hideRadioTranscript();
+    this.closeNote();
+    this.closePause();
+    this.closeHelp();
+    this.closeNightReceipt();
+    this.clearToasts();
+    this.setEpilogueHint(false);
+    this.onboardingHint.classList.add('hidden');
+    this.onboardingVisible = false;
+    this.trustLabel.textContent = 'Тебя гладят';
+    this.sleepLabel.textContent = 'Проверка';
+    this.nightActionsKey = '';
+    this.nightActions.innerHTML = '';
+    this.lastObjective = -1;
+    this.lastTrust = -1;
+    this.lastTrustTone = '';
+    this.lastSleepShown = false;
+    this.trustCard.classList.remove('trust-low', 'trust-warm');
+    this.syncBackgroundAria();
+  }
+
+  leaveNightShift(): void {
+    this.nightMode = false;
+    document.body.classList.remove('night-mode');
+    this.closeNightReceipt();
+    this.nightFalse.classList.add('hidden');
+    this.nightAlert.classList.add('hidden');
+    this.nightSubtitle.classList.add('hidden');
+    this.nightInventory.classList.add('hidden');
+    this.nightActions.innerHTML = '';
+    this.nightActionsKey = '';
+    this.trustLabel.textContent = 'Доверие Пупса';
+    this.sleepLabel.textContent = 'Засыпает';
+    this.exitNightSummary.classList.add('hidden');
+  }
+
+  private rebuildNightActions(targets: NightTarget[]): void {
+    const key = targets.join('|');
+    if (key === this.nightActionsKey) return;
+    this.nightActionsKey = key;
+    this.nightActions.innerHTML = '';
+    for (const target of targets) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'night-action-btn';
+      button.id = `night-action-${target}`;
+      button.dataset.target = target;
+      button.textContent = NIGHT_ACTION_LABELS[target];
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.cb.onNightAction(target);
+      });
+      this.nightActions.appendChild(button);
+    }
+  }
+
+  /** Chapter II HUD state: objective, subtitle, check bar, inventory and contextual actions. */
+  updateNightShift(snapshot: NightShiftSnapshot): void {
+    if (!this.nightMode) return;
+    const stage = snapshot.stage;
+    this.objectiveStep.textContent = 'Ночная смена';
+    this.objectiveTitle.textContent = NIGHT_STAGE_TITLES[stage];
+    this.objectiveHint.textContent = snapshot.hint;
+    const hands = (snapshot.leftOnBed ? 1 : 0) + (snapshot.rightOnBed ? 1 : 0);
+    const trustText = snapshot.covered ? 'под ковром' : snapshot.patrolPhase === 'check' ? 'проверка' : 'спит';
+    this.trustValue.textContent = `${hands}/2`;
+    this.trustFill.style.width = `${Math.max(8, hands * 50)}%`;
+    this.trustBarWrap.setAttribute('aria-valuenow', String(hands * 50));
+    this.trustBarWrap.setAttribute('aria-valuetext', `Рук на постели: ${hands} из 2`);
+    this.trustMood.textContent = trustText;
+    this.notesCounter.textContent = snapshot.knocks > 0 ? `Стуков: ${snapshot.knocks} / 3` : 'Ночная смена';
+    this.sleepCard.classList.add('hidden');
+
+    const falseOn = stage === 'intro' && snapshot.stageTime < 3.1;
+    this.nightFalse.classList.toggle('hidden', !falseOn);
+    if (falseOn) {
+      const t = snapshot.stageTime;
+      const line = 'Почему тогда ты всё ещё здесь';
+      const typed = Math.max(0, Math.min(line.length, Math.ceil(((t - 1) / 1.4) * line.length)));
+      this.nightFalseLine.textContent = t >= 1 ? line.slice(0, typed) : '';
+      const fade = 1 - Math.max(0, Math.min(1, (t - 2.35) / 0.75));
+      this.nightFalse.style.opacity = String(fade);
+      this.nightFalse.setAttribute('aria-hidden', fade < 0.05 ? 'true' : 'false');
+    } else {
+      this.nightFalse.style.opacity = '';
+    }
+
+    // The false-victory card already carries the opening lines; avoid doubling them at the bottom.
+    const subtitle = falseOn ? '' : snapshot.subtitle;
+    this.nightSubtitle.classList.toggle('hidden', !subtitle);
+    if (subtitle) this.nightSubtitle.textContent = subtitle;
+
+    let alertText = '';
+    let alertRatio = 0;
+    if (snapshot.patrolPhase === 'warn' && stage !== 'audit') {
+      alertText = 'Приготовься. Сейчас проверка';
+      alertRatio = Math.max(0, 1 - snapshot.patrolTime / PATROL_WARN);
+    } else if (snapshot.patrolPhase === 'check' && stage !== 'audit') {
+      alertText = snapshot.autoBrake ? 'Проверка. Няня придерживает тебя' : 'Проверка. Замри';
+      alertRatio = Math.max(0, 1 - snapshot.patrolTime / PATROL_CHECK);
+    } else if (stage === 'hush' && snapshot.hushWarning) {
+      alertText = 'Перчатка шевелится. Не двигайся';
+      alertRatio = Math.max(0, 1 - snapshot.hushTime / HUSH_SECONDS);
+    }
+    this.nightAlert.classList.toggle('hidden', !alertText);
+    if (alertText) {
+      this.nightAlertText.textContent = alertText;
+      this.nightAlertFill.style.width = `${Math.round(Math.max(0, Math.min(1, alertRatio)) * 100)}%`;
+    }
+
+    let inventory = '';
+    if (snapshot.pegTaken && !snapshot.clipApplied) inventory = 'В руке: бельевая прищепка';
+    else if (snapshot.clipApplied) inventory = 'Прищепка на левом манжете';
+    if (snapshot.covered) inventory = 'Вам удобно. Действие — сбросить ковёр';
+    this.nightInventory.classList.toggle('hidden', !inventory);
+    if (inventory) this.nightInventory.textContent = inventory;
+
+    const targets = snapshot.outcome ? [] : snapshot.availableTargets;
+    this.rebuildNightActions(targets);
+    this.nightActions.classList.toggle('hidden', targets.length === 0);
+  }
+
   openHelp(): void {
     this.helpOpen = true;
     const fallback = !this.title.classList.contains('hidden') ? this.btnHelpTitle : this.btnMenu;
@@ -575,6 +761,7 @@ export class Hud {
   /** Final screen after the player walks out through the open door in the epilogue. */
   showExit(summary: EndingSummary): void {
     this.exitOpen = true;
+    this.exitNightSummary.classList.add('hidden');
     const epilogue = resolveExitEpilogue({
       endingVariant: summary.variant,
       trust: summary.trust,
@@ -599,6 +786,7 @@ export class Hud {
 
   hideExit(): void {
     this.exitOpen = false;
+    this.exitNightSummary.classList.add('hidden');
     this.closeDialog(this.exitScreen);
   }
 
@@ -607,7 +795,39 @@ export class Hud {
   }
 
   get isModalOpen(): boolean {
-    return this.noteOpen || this.drawingOpen || this.helpOpen || this.pauseOpen || this.endingOpen || this.exitOpen;
+    return this.noteOpen || this.drawingOpen || this.helpOpen || this.pauseOpen || this.endingOpen || this.exitOpen || this.nightReceiptOpen;
+  }
+
+  /** Final screen after one of the three chapter II outcomes. */
+  showNightOutcome(snapshot: NightShiftSnapshot): void {
+    const outcome = snapshot.outcome ?? 'warm';
+    const copy = nightOutcomeCopy(outcome);
+    const ch = snapshot.chapter1;
+    const old = resolveExitEpilogue({
+      endingVariant: ch?.variant ?? snapshot.variant ?? 'bitter',
+      trust: ch?.trust ?? 0,
+      notesRead: ch?.notesRead ?? 0,
+      notesTotal: ch?.notesTotal ?? 3,
+      radioHeard: Boolean(ch?.radioHeard),
+      drawingCollected: Boolean(ch?.drawingCollected),
+      tucked: snapshot.tuckedCount > 0,
+    });
+    this.exitOpen = true;
+    this.exitKicker.textContent = copy.kicker;
+    this.exitTitle.textContent = copy.title;
+    this.exitText.textContent = copy.text;
+    this.exitAfterword.textContent =
+      outcome === 'secret' ? copy.afterword : `${copy.afterword} ${old.text} ${old.afterword}`;
+    this.exitTrust.textContent = String(ch?.trust ?? 0);
+    this.exitNotes.textContent = `${ch?.notesRead ?? 0} / ${ch?.notesTotal ?? 3}`;
+    this.exitTime.textContent = formatTime(snapshot.totalTime);
+    this.exitNightSummary.textContent = `Глава II: ${formatTime(snapshot.totalTime)} · укрытий: ${snapshot.tuckedCount} · ${outcome === 'secret' ? 'достижение «Уложил разработчика»' : old.kicker}`;
+    this.exitNightSummary.classList.remove('hidden');
+    this.hud.classList.add('hidden');
+    this.closeNightReceipt();
+    this.openDialog(this.exitScreen, byId<HTMLButtonElement>('btn-exit-again'), null);
+    document.body.classList.remove('is-playing');
+    this.setPointerVisible(false);
   }
 
   // ───────────── HUD updates ─────────────
@@ -704,6 +924,7 @@ export class Hud {
     this.promptText.innerHTML = escapeHtml(text).replace(/\[([^\]]+)\]/g, '<kbd>$1</kbd>');
     this.promptBar.classList.toggle('active', tone === 'active');
     this.promptBar.classList.toggle('danger', tone === 'danger');
+    this.promptBar.classList.toggle('hidden', text.trim().length === 0);
   }
 
   toast(text: string, tone: ToastTone = 'info', durationMs = 3800): void {
@@ -865,6 +1086,8 @@ export class Hud {
     prompt: string;
     photoOpen: boolean;
     photoHandsVisible: boolean;
+    nightReceiptOpen: boolean;
+    nightMode: boolean;
   } {
     return {
       noteOpen: this.noteOpen,
@@ -877,6 +1100,8 @@ export class Hud {
       prompt: this.lastPrompt,
       photoOpen: this.photoOpen,
       photoHandsVisible: this.photoHandsVisible,
+      nightReceiptOpen: this.nightReceiptOpen,
+      nightMode: this.nightMode,
     };
   }
 }

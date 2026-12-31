@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { aimAtAnchor, aimAtWorld, bootGame, getState, teleport, waitForState } from './helpers';
+import { aimAtAnchor, aimAtWorld, bootGame, finishNightShift, getState, teleport, waitForState } from './helpers';
 
 test.describe('Итерация 7: Blender-руки, ПКМ в переноске и выход через дверь', () => {
   test('руки загружаются из hands.glb с арматурой и гнутся костями пальцев', async ({ page }) => {
@@ -122,7 +122,7 @@ test.describe('Итерация 7: Blender-руки, ПКМ в переноск�
   });
 
   test('после финала «Осмотреться»: обзор, подход к двери, выход через E и рестарт', async ({ page }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(300_000);
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await bootGame(page);
@@ -164,7 +164,17 @@ test.describe('Итерация 7: Blender-руки, ПКМ в переноск�
     await expect(page.locator('#prompt-text')).toContainText('выйти');
 
     await page.keyboard.press('KeyE');
-    state = await waitForState(page, (s) => s.exitShown === true && s.hud.exitOpen === true, 15_000);
+    state = await waitForState(
+      page,
+      (s) => s.nightShift?.active === true && s.exitShown === false && s.nightShift.stage === 'intro',
+      15_000,
+    );
+    expect(state.hud.exitOpen).toBe(false);
+    await expect(page.locator('#exit-screen')).toBeHidden();
+
+    // Finish chapter II in the warm branch, then check Esc and restart on the real final screen.
+    await finishNightShift(page, 'warm');
+    state = await waitForState(page, (s) => s.exitShown === true && s.hud.exitOpen === true, 20_000);
     await expect(page.locator('#exit-screen')).toBeVisible();
     await expect(page.locator('#exit-title')).toHaveText('Ты вышел из подвала');
     await expect(page.locator('#exit-trust')).not.toHaveText('');
@@ -177,7 +187,12 @@ test.describe('Итерация 7: Blender-руки, ПКМ в переноск�
     await page.click('#btn-exit-again');
     state = await waitForState(
       page,
-      (s) => s.exitShown === false && s.epilogue === false && s.progress.trust === 40 && s.progress.objectiveIndex === 0,
+      (s) =>
+        s.exitShown === false &&
+        s.epilogue === false &&
+        !s.nightShift?.active &&
+        s.progress.trust === 40 &&
+        s.progress.objectiveIndex === 0,
       20_000,
     );
     expect(state.hud.exitOpen).toBe(false);

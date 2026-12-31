@@ -728,13 +728,24 @@ test.describe('WebXR mock-стенд', () => {
     await aimLocal(await worldPoint('door'), [0.1, 1.15, -0.3], 0);
     await waitForState(page, (s) => s.xrHint?.includes('выйти') === true, 15_000);
     await select(0);
-    const exited = await waitForState(page, (s) => s.exitShown && !s.hud.exitOpen && s.xrActive, 15_000);
-    expect((exited as unknown as { xrHint?: string }).xrHint).toContain('вышел');
+    const enteredNight = await waitForState(
+      page,
+      (s) => s.nightShift?.active === true && s.nightShift.stage === 'intro' && !s.exitShown && !s.hud.exitOpen && s.xrActive,
+      15_000,
+    );
+    expect(enteredNight.nightScene?.xrVisible).toBe(true);
+    expect(enteredNight.nightScene?.xrButtons.length).toBeGreaterThanOrEqual(0);
     await expect(page.locator('#exit-screen')).toBeHidden();
 
     await endXRSession(page);
-    await waitForState(page, (s) => !s.xrActive && s.hud.exitOpen, 10_000);
-    await expect(page.locator('#exit-screen')).toBeVisible();
+    const afterXr = await waitForState(
+      page,
+      (s) => !s.xrActive && s.nightShift?.active === true && s.hud.nightMode === true,
+      15_000,
+    );
+    expect(['intro', 'lesson'].includes(afterXr.nightShift?.stage ?? '')).toBe(true);
+    expect(afterXr.hud.exitOpen).toBe(false);
+    await expect(page.locator('#exit-screen')).toBeHidden();
     await expect(page.locator('#ending-screen')).toBeHidden();
     expect(errors).toEqual([]);
   });
@@ -958,13 +969,17 @@ test('XR room-scale: дверь и колыбель считаются по ми
     await waitForState(page, (s) => s.nearExitDoor === true && s.xrHint?.includes('выйти') === true, 15_000);
     await expectHintInView('выйти');
   }
-  // The last configuration actually leaves through the door while the headset stays on.
+  // The last configuration actually leaves chapter I while the headset stays on: chapter II starts in XR.
   await select(0);
-  await waitForState(page, (s) => s.exitShown && !s.hud.exitOpen && s.xrActive && s.xrHint?.includes('вышел') === true, 15_000);
-  await expectHintInView('вышел');
+  await waitForState(
+    page,
+    (s) => s.nightShift?.active === true && s.nightShift.stage === 'intro' && !s.exitShown && !s.hud.exitOpen && s.xrActive,
+    15_000,
+  );
+  await expectHintInView('закрывается');
   await endXRSession(page);
-  await waitForState(page, (s) => !s.xrActive && s.hud.exitOpen, 10_000);
-  await expect(page.locator('#exit-screen')).toBeVisible();
+  await waitForState(page, (s) => !s.xrActive && s.nightShift?.active === true && s.hud.nightMode === true, 15_000);
+  await expect(page.locator('#exit-screen')).toBeHidden();
   await expect(page.locator('#ending-screen')).toBeHidden();
   expect(errors).toEqual([]);
 });

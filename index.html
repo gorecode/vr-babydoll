@@ -97,7 +97,7 @@
           <div class="status-cluster">
             <div class="meter-card trust-card" id="trust-card">
               <div class="meter-head">
-                <span class="meter-label">Доверие Пупса</span>
+                <span class="meter-label" id="trust-label">Доверие Пупса</span>
                 <span class="meter-value" id="trust-value">40</span>
               </div>
               <div class="meter-track" role="progressbar" aria-label="Доверие Пупса" aria-valuemin="0" aria-valuemax="100" aria-valuenow="40" id="trust-bar-wrap">
@@ -111,7 +111,7 @@
 
             <div class="meter-card sleep-card hidden" id="sleep-card">
               <div class="meter-head">
-                <span class="meter-label">Засыпает</span>
+                <span class="meter-label" id="sleep-label">Засыпает</span>
                 <span class="meter-value" id="sleep-value">0%</span>
               </div>
               <div
@@ -158,6 +158,19 @@
         </div>
 
         <div class="toast-stack" id="toast-stack" role="status" aria-live="polite" aria-atomic="false"></div>
+
+        <!-- ───── Chapter II: night shift overlays ───── -->
+        <div id="night-false" class="night-false hidden" role="status" aria-live="polite">
+          <div class="night-false-title">Ты вышел из подвала</div>
+          <div class="night-false-line" id="night-false-line"></div>
+        </div>
+        <div id="night-alert" class="night-alert hidden" role="status" aria-live="assertive">
+          <div id="night-alert-text">Проверка. Замри</div>
+          <div class="night-alert-bar"><span id="night-alert-fill"></span></div>
+        </div>
+        <div id="night-subtitle" class="night-subtitle hidden" role="status" aria-live="polite"></div>
+        <div id="night-inventory" class="night-inventory hidden" aria-live="polite"></div>
+        <div id="night-actions" class="night-actions" role="group" aria-label="Действия ночной смены"></div>
 
         <div class="hud-bottom">
           <div class="controls-ribbon" id="controls-ribbon">
@@ -238,6 +251,18 @@
         </div>
       </div>
 
+      <!-- ───── Chapter II receipt ───── -->
+      <div id="night-receipt-modal" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="night-receipt-title">
+        <div class="note-paper night-receipt-paper">
+          <div class="note-kicker">Чек · Ночная смена</div>
+          <h2 id="night-receipt-title">DEEPSEEK / НОЧНАЯ СМЕНА / 03:14</h2>
+          <pre id="night-receipt-text" class="night-receipt-text"></pre>
+          <div class="note-actions">
+            <button id="btn-night-receipt-close" class="btn btn-ink" type="button">Закрыть чек <kbd>E</kbd></button>
+          </div>
+        </div>
+      </div>
+
       <!-- ───── Help ───── -->
       <div id="help-modal" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="help-title">
         <div class="sheet">
@@ -300,6 +325,14 @@
               </p>
             </div>
           </div>
+          <p class="help-night-note">
+            <strong>Ночная смена.</strong> После финала главы I дверь открывает вторую главу: не выходя из подвала,
+            слушай подсказки, замирай перед проверками, используй контекстное действие (<kbd>E</kbd>, клик/тап по цели,
+            кнопка справа или <kbd>Trigger</kbd>/щипок в VR) и не спорь с тем, кто считает руки. Экран чека закрывается
+            <kbd>E</kbd>, кнопкой или триггером. В главе II фоторежим скрывает интерфейс и руки игрока, но останавливает
+            прохождение и перемещение — смотреть можно, идти и действовать нельзя. В VR итог и рестарт показываются в мире;
+            после финала на обычном экране доступен только рестарт.
+          </p>
           <p class="content-note">
             Пупс — винилово-силиконовая кукла-младенец (reborn doll) в боди. Всё взаимодействие несексуальное и
             безопасное: забота, игра и физика тряпичной куклы — никакой наготы, травм или жестокости.
@@ -356,6 +389,7 @@
             <div><span class="stat-label">Время</span><span class="stat-value" id="exit-time">0:00</span></div>
           </div>
           <p id="exit-afterword" class="exit-afterword"></p>
+          <p id="exit-night-summary" class="exit-night-summary hidden"></p>
           <div class="ending-actions">
             <button id="btn-exit-again" class="btn btn-primary" type="button">Начать заново</button>
           </div>

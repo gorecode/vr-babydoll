@@ -10,6 +10,7 @@ import {
   LoopRepeat,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
   Object3D,
   PerspectiveCamera,
@@ -41,6 +42,14 @@ import {
 } from './world';
 
 export type LimbId = 'armL' | 'armR' | 'legL' | 'legR';
+export interface PupsNightOverlay {
+  /** 0..1 opens one eye while the doll pretends to sleep. */
+  wink?: number;
+  /** 0..1 raises the left arm toward the peg on the cradle rim. */
+  point?: number;
+  /** 0..1 brings the right hand to the mouth for a shush. */
+  shush?: number;
+}
 export type TickleZone = 'belly' | 'feet' | 'cheeks' | 'head';
 export type ReactionName = 'giggle' | 'cry' | 'surprise';
 export type LifeReactionName = 'yawn' | 'murmur' | 'squint';
@@ -298,6 +307,10 @@ export class Pups {
   private lifePose = { yawn: 0, murmur: 0, squint: 0 };
   private camera: PerspectiveCamera | null = null;
 
+  private nightOverlay: PupsNightOverlay | null = null;
+  private readonly nightLimbs = new Set<LimbId>();
+  private nightEye: Group | null = null;
+
   private grab: GrabState | null = null;
   private bodyCarry: BodyCarryState | null = null;
   private carried = false;
@@ -525,6 +538,9 @@ export class Pups {
   /** Put the doll back on the table, relaxed, awake. */
   resetAll(): void {
     this.restoreProcedural();
+    this.nightOverlay = null;
+    this.nightLimbs.clear();
+    if (this.nightEye) this.nightEye.visible = false;
     this.mixer?.stopAllAction();
     this.grab = null;
     this.bodyCarry = null;
@@ -583,7 +599,21 @@ export class Pups {
   /** Drop all bent joints back into the animated rest pose. */
   clearPose(): void {
     for (const limb of this.limbs.values()) limb.ikTargetLocal = null;
+    this.nightLimbs.clear();
     this.headEulerTarget.set(0, 0, 0);
+  }
+
+  /** Layered chapter II acting on top of the sleep clip; never changes progress. */
+  setNightOverlay(overlay: PupsNightOverlay | null): void {
+    this.nightOverlay = overlay;
+    if (!overlay) {
+      for (const id of this.nightLimbs) {
+        const chain = this.limbs.get(id);
+        if (chain) chain.ikTargetLocal = null;
+      }
+      this.nightLimbs.clear();
+      if (this.nightEye) this.nightEye.visible = false;
+    }
   }
 
   setAsleep(asleep: boolean): void {
@@ -1252,6 +1282,7 @@ export class Pups {
     this.applyCarrySway();
     this.applyLifePose();
     this.applySleepBreathing();
+    this.applyNightOverlay();
     // Two-bone IK for bent limbs (runs last so bent poses are preserved).
     for (const chain of this.limbs.values()) {
       if (chain.ikTargetLocal) this.applyLimbIK(chain);
@@ -1333,6 +1364,84 @@ export class Pups {
       this._q1.setFromEuler(this._e1.set(0.016 * wave, 0, 0, 'XYZ'));
       spine.quaternion.multiply(this._q1);
     }
+  }
+
+  private applyNightOverlay(): void {
+    const overlay = this.nightOverlay;
+    if (!overlay) return;
+    const wink = Math.max(0, Math.min(1, overlay.wink ?? 0));
+    if (wink > 0.01) {
+      const upper = this.bones.get('eyelid_upperL');
+      const lower = this.bones.get('eyelid_lowerL');
+      if (upper) {
+        this.beginBoneEdit(upper);
+        this._q1.setFromEuler(this._e1.set(-0.42 * wink, 0, 0, 'XYZ'));
+        upper.quaternion.multiply(this._q1);
+      }
+      if (lower) {
+        this.beginBoneEdit(lower);
+        this._q1.setFromEuler(this._e1.set(0.16 * wink, 0, 0, 'XYZ'));
+        lower.quaternion.multiply(this._q1);
+      }
+      this.updateNightEye(wink);
+    } else if (this.nightEye) {
+      this.nightEye.visible = false;
+    }
+    this.applyNightArmIk('armL', overlay.point ?? 0, 0.29, 0.17, 0.07);
+    this.applyNightArmIk('armR', overlay.shush ?? 0, 0.02, 0.13, -0.13);
+  }
+
+  /** Flat sticker-like open eye laid over the closed left eyelid for the count beat. */
+  private updateNightEye(wink: number): void {
+    if (!this.nightEye) {
+      const group = new Group();
+      group.name = 'Pups_Night_OpenEye';
+      const white = new Mesh(
+        new SphereGeometry(0.013, 14, 10),
+        new MeshBasicMaterial({ color: 0xf2ecdc, toneMapped: false, depthTest: false }),
+      );
+      white.scale.set(1.05, 0.5, 0.82);
+      white.renderOrder = 870;
+      const pupil = new Mesh(
+        new SphereGeometry(0.0062, 12, 8),
+        new MeshBasicMaterial({ color: 0x171310, toneMapped: false, depthTest: false }),
+      );
+      pupil.position.set(0.002, 0.005, 0.0025);
+      pupil.scale.set(1, 0.6, 1);
+      pupil.renderOrder = 871;
+      group.add(white, pupil);
+      group.visible = false;
+      this.root.add(group);
+      this.nightEye = group;
+    }
+    const eyeBone = this.bones.get('eyeL');
+    if (!eyeBone) {
+      this.nightEye.visible = false;
+      return;
+    }
+    const world = eyeBone.getWorldPosition(this._v1);
+    const local = this.root.worldToLocal(this._v2.copy(world));
+    this.nightEye.position.set(local.x, local.y + 0.008 * wink, local.z);
+    this.nightEye.scale.setScalar(Math.max(0.001, wink));
+    this.nightEye.visible = wink > 0.02;
+  }
+
+  private applyNightArmIk(limb: LimbId, amountRaw: number, gx: number, gy: number, gz: number): void {
+    const chain = this.limbs.get(limb);
+    if (!chain) return;
+    const amount = Math.max(0, Math.min(1, amountRaw));
+    if (amount <= 0.01) {
+      if (this.nightLimbs.has(limb)) {
+        chain.ikTargetLocal = null;
+        this.nightLimbs.delete(limb);
+      }
+      return;
+    }
+    const endWorld = chain.end.getWorldPosition(this._v1);
+    const restLocal = this.root.worldToLocal(this._v2.copy(endWorld));
+    const target = restLocal.lerp(new Vector3(gx, gy, gz), amount);
+    chain.ikTargetLocal = target.clone();
+    this.nightLimbs.add(limb);
   }
 
   private applyLimbIK(chain: LimbChain): void {
@@ -1444,6 +1553,9 @@ export class Pups {
   /** Place the doll asleep in the cradle (deterministic tests / photo setups). */
   debugSleepInCradle(): void {
     this.restoreProcedural();
+    this.nightOverlay = null;
+    this.nightLimbs.clear();
+    if (this.nightEye) this.nightEye.visible = false;
     this.grab = null;
     this.bodyCarry = null;
     this.carried = false;

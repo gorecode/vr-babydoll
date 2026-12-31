@@ -1,5 +1,5 @@
 import { CDPSession, expect, Page, test } from '@playwright/test';
-import { aimAtWorld, bootGame, getState, PupsState, teleport, waitForState } from './helpers';
+import { aimAtWorld, bootGame, finishNightShift, getState, PupsState, teleport, waitForState } from './helpers';
 
 type LorePoint = { x: number; y: number; visible: boolean; world?: number[] };
 
@@ -217,7 +217,7 @@ test.describe('Итерация 8: история подвала — радио,
   });
 
   test('эпилог: подсказка про дверь, варианты финала с учётом находок и сброс', async ({ page }) => {
-    test.setTimeout(300_000);
+    test.setTimeout(480_000);
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await bootGame(page);
@@ -235,11 +235,13 @@ test.describe('Итерация 8: история подвала — радио,
       await waitForState(page, (s) => s.epilogue === true && s.progress.asleep, 20_000);
     };
 
-    const walkOut = async (): Promise<void> => {
+    const walkOut = async (variant: 'warm' | 'bitter'): Promise<void> => {
       await teleport(page, 2.55, -3.05, 0, -0.2);
       await aimAtWorld(page, 2.55, 1.05, -3.72);
       await waitForState(page, (s) => s.nearExitDoor === true, 20_000);
       await page.keyboard.press('KeyE');
+      await waitForState(page, (s) => s.nightShift?.active === true && s.exitShown === false, 20_000);
+      await finishNightShift(page, variant);
       await waitForState(page, (s) => s.exitShown === true && s.hud.exitOpen === true, 20_000);
       await expect(page.locator('#exit-screen')).toBeVisible();
       await expect(page.locator('#exit-title')).toHaveText('Ты вышел из подвала');
@@ -251,13 +253,16 @@ test.describe('Итерация 8: история подвала — радио,
     await expect(page.locator('#epilogue-hint')).toContainText('E');
     await expect(page.locator('#epilogue-hint')).toContainText('клик');
     await waitForState(page, (s) => s.hud.prompt.includes('Подойди к двери'), 15_000);
-    await walkOut();
+    await walkOut('warm');
     const quietKicker = await page.locator('#exit-kicker').textContent();
     const quietText = await page.locator('#exit-text').textContent();
     const quietAfterword = await page.locator('#exit-afterword').textContent();
-    expect(quietKicker).toContain('тихий шаг');
-    expect(quietText).toContain('Тёплый свет остался позади');
+    const quietSummary = await page.locator('#exit-night-summary').textContent();
+    expect(quietKicker).toContain('Тёплый финал');
+    expect(quietText).toContain('луком');
+    expect(quietAfterword).toContain('Тёплый свет остался позади');
     expect(quietAfterword).toContain('70');
+    expect(quietSummary).toContain('тихий шаг');
     await expect(page.locator('#exit-notes')).toHaveText('0 / 3');
 
     // Restart, collect drawing + one note, warm ending -> lore variant.
@@ -277,13 +282,13 @@ test.describe('Итерация 8: история подвала — радио,
     await waitForState(page, (s) => s.progress.drawingCollected && s.progress.notesRead.includes('note1'), 15_000);
     await enterEpilogue('warm', 75);
     await expect(page.locator('#epilogue-hint')).toBeVisible();
-    await walkOut();
+    await walkOut('warm');
     const loreKicker = await page.locator('#exit-kicker').textContent();
-    const loreText = await page.locator('#exit-text').textContent();
+    const loreSummary = await page.locator('#exit-night-summary').textContent();
     const loreAfterword = await page.locator('#exit-afterword').textContent();
-    expect(loreKicker).toContain('история услышана');
-    expect(loreKicker).not.toBe(quietKicker);
-    expect(loreText).not.toBe(quietText);
+    expect(loreKicker).toContain('Тёплый финал');
+    expect(loreSummary).toContain('история услышана');
+    expect(loreSummary).not.toBe(quietSummary);
     expect(loreAfterword).not.toBe(quietAfterword);
     expect(loreAfterword).toContain('рисунок');
     expect(loreAfterword).toContain('записки 1/3');
@@ -306,12 +311,13 @@ test.describe('Итерация 8: история подвала — радио,
     });
     await waitForState(page, (s) => s.progress.drawingCollected && s.progress.radioHeard, 15_000);
     await enterEpilogue('bitter', 44);
-    await walkOut();
+    await walkOut('bitter');
     await expect(page.locator('#exit-kicker')).toContainText('Горький финал');
-    await expect(page.locator('#exit-kicker')).toContainText('голоса подвала');
-    await expect(page.locator('#exit-text')).toContainText('услышал плёнку');
-    await expect(page.locator('#exit-text')).toContainText('рассмотрел рисунок');
-    await expect(page.locator('#exit-text')).not.toContainText('записки');
+    await expect(page.locator('#exit-night-summary')).toContainText('голоса подвала');
+    await expect(page.locator('#exit-text')).toContainText('ботинок');
+    await expect(page.locator('#exit-afterword')).toContainText('услышал плёнку');
+    await expect(page.locator('#exit-afterword')).toContainText('рассмотрел рисунок');
+    await expect(page.locator('#exit-afterword')).not.toContainText('записки');
     await expect(page.locator('#exit-afterword')).toContainText('44');
 
     // Final restart clears lore progress after the exit screen.

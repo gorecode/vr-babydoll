@@ -897,6 +897,11 @@ export class Basement {
     this.doorOpenTarget = open ? 1 : 0;
   }
 
+  /** Hold the door slightly ajar without opening it fully. */
+  setDoorAjar(ajar: boolean): void {
+    this.doorOpenTarget = ajar ? 0.16 : 0;
+  }
+
   setCradleHighlight(visible: boolean): void {
     this.cradleHighlightVisible = visible;
   }
